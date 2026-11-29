@@ -7,7 +7,7 @@
 | ---------------------------------------------------- | ---------- | --------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行 |
 | `utags-ext-x-tweet.user.js`                          | `0.1.2`    | X 推文扩展                |
-| `utags-ext-threads-post.user.js`                     | `0.1.1`    | Threads 帖文扩展          |
+| `utags-ext-threads-post.user.js`                     | `0.1.2`    | Threads 帖文扩展          |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文扩展           |
 | `utags-ext-weibo-post.user.js`                       | `0.1.2`    | 微博帖文扩展                |
 | `utags-ext-post-cover.user.js`                       | `0.1`      | 帖文首图写入封面              |
@@ -31,6 +31,8 @@
 
 ---
 
+
+
 ## 主脚本（`🏷️ UTags - Add usertags to links-0.34.2.1.user.js`）
 
 `0.34.2` 是无改动上游原版。
@@ -45,6 +47,8 @@
 
 ---
 
+
+
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。官方原版无上述放行，单独装扩展无效。
@@ -53,10 +57,14 @@
 
 - 写入 `data-utags_cover`：推文内第一张配图；没有配图时用视频封面，再没有则用卡片图。
 
+
+
 ### 0.1.1
 
 - 标签从浏览量按钮改挂到**转帖（retweet / unretweet）**按钮
 - 清理曾挂在浏览量上的旧标记
+
+
 
 ### 0.1
 
@@ -68,13 +76,25 @@
 
 ---
 
+
+
 ## Threads 扩展（`utags-ext-threads-post.user.js`）
+
+### 0.1.2
+
+- 标签挂在 Repost 按钮（由 SVG `<title>` / aria-label 识别），卡片含 `data-pressable-container`
+- 用户名统一小写；按卡片取主 permalink，忽略引用帖；避免挂到整行操作栏
+- 标签向左偏移贴齐 Repost 图标
+
+
 
 ### 0.1.1
 
 - 标签从 Save 按钮改挂到 **Repost** 按钮
 - 标签向左偏移贴齐 Repost 图标，避免压到右侧 Share
 - 清理曾挂在 Save 等旧目标上的标记
+
+
 
 ### 0.1
 
@@ -86,7 +106,11 @@
 
 ---
 
+
+
 ## Tumblr 扩展（`utags-ext-tumblr-post.user.js`）
+
+
 
 ### 0.1
 
@@ -97,11 +121,17 @@
 
 ---
 
+
+
 ## 微博扩展（`utags-ext-weibo-post.user.js`）
+
+
 
 ### 0.1.2
 
 - 写入 `data-utags_cover`：帖文内第一张图（跳过头像、表情和底栏图标；本条没有图时用转发内容里的第一张；视频用封面）
+
+
 
 ### 0.1
 
@@ -115,6 +145,8 @@
 
 ---
 
+
+
 ## 封面扩展（`utags-ext-post-cover.user.js`）
 
 和微博扩展 `0.1.2` 或 X 扩展 `0.1.2` 一起装。页面上要先有 `data-utags_cover`。主脚本不用改。Threads / Tumblr 当前不在匹配范围内。
@@ -126,6 +158,8 @@
 - 书签里已经有封面时，再次保存标签不会覆盖
 
 ---
+
+
 
 ## 许可
 
