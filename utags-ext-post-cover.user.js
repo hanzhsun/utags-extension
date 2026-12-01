@@ -4,17 +4,12 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.2
-// @description          Detect post media (or author avatar) and write it into the bookmark cover when adding tags. Force-refresh writes both GM urlmap and webapp localStorage, then notifies the open webapp to update live. Weibo CDN images are inlined as data URLs so the webapp can display them.
-// @description:zh-CN    打标时自动识别帖文配图并写入书签封面；强制重提同时写入 GM urlmap 与 webapp localStorage，并通知前端即时更新。微博 CDN 图会内联为 data URL，以便前端能显示。
+// @version              0.3
+// @description          Detect post media (or author avatar) on X / Threads / Tumblr and write HTTP(S) cover URLs into the bookmark. Weibo covers are not supported.
+// @description:zh-CN    在 X / Threads / Tumblr 打标时识别帖文配图并写入 HTTP(S) 书签封面。不支持微博封面。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
 // @author               hanzhsun
 // @license              MIT
-// @match                https://weibo.com/*
-// @match                https://www.weibo.com/*
-// @match                https://s.weibo.com/*
-// @match                https://m.weibo.cn/*
-// @match                https://weibo.cn/*
 // @match                https://x.com/*
 // @match                https://twitter.com/*
 // @match                https://threads.com/*
@@ -31,16 +26,10 @@
 // @grant                GM.getValue
 // @grant                GM.setValue
 // @grant                GM.addValueChangeListener
-// @grant                GM.xmlHttpRequest
 // @grant                GM_getValue
 // @grant                GM_setValue
 // @grant                GM_addValueChangeListener
-// @grant                GM_xmlhttpRequest
 // @grant                unsafeWindow
-// @connect              weibo.com
-// @connect              www.weibo.com
-// @connect              sinaimg.cn
-// @connect              *.sinaimg.cn
 // @noframes
 // @run-at               document-start
 // ==/UserScript==
@@ -49,7 +38,7 @@
 // finds the post card, picks a cover image, and writes it into the tag
 // button's data-utags_meta before UTags saves the bookmark.
 //
-// Priority: post media -> quoted/repost media (Weibo) -> author avatar.
+// Priority: post media -> author avatar. Weibo covers are not supported.
 // A cover already stored on the bookmark is left in place, unless the page
 // was opened with #utags-refresh-cover / ?utags_refresh_cover=1 (webapp force).
 // Force results are written to GM key utags.cover.refresh.result; the same
@@ -67,17 +56,13 @@
   const REFRESH_SOURCE = 'utags-ext-post-cover'
   const REFRESH_TYPE = 'utags-cover-refreshed'
   const CAPTAIN_SELECTOR = '.utags_captain_tag,.utags_captain_tag2'
-  const WEIBO_NESTED =
-    '[class*="Feed_retweet"], .retweet, [class*="Comment_"], .card-comment, [class*="commentlist"], [class*="RepostComment"]'
-  const WEIBO_CARD =
-    'article.woo-panel-main, [class*="Feed_wrap"], .card-wrap[action-type="feed_list_item"], .card.m-panel.card9, [class*="Detail_box"]'
   const THREADS_CARD =
     'article, [role="article"], [data-pressable-container="true"]'
   const TUMBLR_CARD =
     'article, [data-testid="post"], [data-testid*="post"], [role="article"]'
 
-  // Latch before SPA routers strip hash/query. Weibo often strips these, so we
-  // also accept a GM pending task written from the webapp origin.
+  // Latch before SPA routers strip hash/query. Also accept a GM pending task
+  // written from the webapp origin when URL flags are lost.
   const FORCE_HREF_AT_START = String(location.href || '')
 
   // key -> cover URL. Empty string means the bookmark was seen with no cover.
@@ -130,9 +115,6 @@
       url.hostname = url.hostname.replace(/^www\./, '').toLowerCase()
       if (url.hostname === 'threads.net') url.hostname = 'threads.com'
       if (url.hostname === 'twitter.com') url.hostname = 'x.com'
-      if (url.hostname === 'm.weibo.cn' || url.hostname === 'weibo.cn') {
-        url.hostname = 'weibo.com'
-      }
       return url.href.replace(/\/$/, '')
     } catch {
       return String(key).split('#')[0].replace(/\/$/, '')
@@ -143,12 +125,6 @@
     const text = String(key || '')
     const x = text.match(/\/status(?:es)?\/(\d+)/i)
     if (x) return 'x:' + x[1]
-    // Weibo detail/status numeric id
-    const weiboDetail = text.match(/\/(?:detail|status)\/(\d+)/i)
-    if (weiboDetail) return 'weibo:' + weiboDetail[1]
-    // Weibo classic /uid/mid (mid is often base62)
-    const weiboMid = text.match(/weibo\.com\/(?:u\/)?(\d+)\/([A-Za-z0-9]+)/i)
-    if (weiboMid) return 'weibo-mid:' + weiboMid[2].toLowerCase()
     // Threads alphanumeric shortcode
     const threads = text.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/i)
     if (threads) return 'threads:' + threads[1]
@@ -173,12 +149,6 @@
       const postA = pathA.match(/\/@[^/]+\/post\/([^/]+)/i)
       const postB = pathB.match(/\/@[^/]+\/post\/([^/]+)/i)
       if (postA && postB && postA[1].toLowerCase() === postB[1].toLowerCase()) {
-        return true
-      }
-      // Weibo: same mid in /uid/mid vs /detail/id when one side only has mid
-      const midA = pathA.match(/\/(?:u\/)?\d+\/([A-Za-z0-9]+)$/i)
-      const midB = pathB.match(/\/(?:u\/)?\d+\/([A-Za-z0-9]+)$/i)
-      if (midA && midB && midA[1].toLowerCase() === midB[1].toLowerCase()) {
         return true
       }
     } catch {
@@ -395,14 +365,7 @@
     const entry = store.data[key]
     if (!entry || typeof entry !== 'object') return false
     if (!entry.meta || typeof entry.meta !== 'object') entry.meta = {}
-    // Cover-only; leave tags untouched. Never write Weibo HTTP covers.
-    if (isWeiboHttpCover(payload.coverImage)) {
-      console.warn(
-        '[utags-ext-post-cover] skip localStorage weibo HTTP cover',
-        String(payload.coverImage).slice(0, 80)
-      )
-      return false
-    }
+    // Cover-only; leave tags untouched.
     entry.meta.coverImage = payload.coverImage
     delete entry.meta.coverRefreshAt
     entry.meta.updated2 = Date.now()
@@ -498,8 +461,7 @@
       }
     }
 
-    // Webapp calls this before opening the post tab. Survives Weibo stripping
-    // ?utags_refresh_cover=1 from the URL.
+    // Webapp calls this before opening the post tab when URL flags may be lost.
     const pageWindow =
       typeof unsafeWindow !== 'undefined' ? unsafeWindow : window
     pageWindow.__utagsQueueCoverRefresh = (href) =>
@@ -575,14 +537,6 @@
     if (host === 'x.com' || host === 'twitter.com') return 'x'
     if (host === 'threads.com' || host === 'threads.net') return 'threads'
     if (host === 'tumblr.com' || host.endsWith('.tumblr.com')) return 'tumblr'
-    if (
-      host === 'weibo.com' ||
-      host === 's.weibo.com' ||
-      host === 'm.weibo.cn' ||
-      host === 'weibo.cn'
-    ) {
-      return 'weibo'
-    }
     return ''
   }
 
@@ -686,22 +640,12 @@
     }
     return ''
   }
-
-  function isWeiboHttpCover(url) {
-    return (
-      typeof url === 'string' &&
-      url &&
-      !url.startsWith('data:') &&
-      /sinaimg\.cn/i.test(url)
-    )
-  }
-
-  // Cover-only write: never rewrite tags; never persist Weibo HTTP covers.
+  // Cover-only write: never rewrite tags. HTTP(S) covers only.
   async function persistCover(key, cover) {
     if (!cover) return false
-    if (isWeiboHttpCover(cover)) {
+    if (typeof cover !== 'string' || !/^https?:/i.test(cover)) {
       console.warn(
-        '[utags-ext-post-cover] refuse persisting weibo HTTP cover',
+        '[utags-ext-post-cover] refuse non-HTTP cover',
         String(cover).slice(0, 80)
       )
       return false
@@ -779,124 +723,15 @@
     notifyOpener(payload)
     return payload
   }
-
-  function arrayBufferToBase64(buffer) {
-    const bytes = new Uint8Array(buffer)
-    let binary = ''
-    const chunk = 0x8000
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
-    }
-    return btoa(binary)
-  }
-
-  // Animated GIF covers are often huge; try compact sinaimg size tokens / jpg still.
-  function weiboImageSizeVariants(url) {
-    const base = stripWeiboImageSignature(url)
-    const out = []
-    const push = (value) => {
-      if (!value || out.includes(value)) return
-      out.push(value)
-    }
-    push(base)
-    const sizes = ['bmiddle', 'thumbnail', 'orj360', 'small', 'large', 'mw690']
-    for (const size of sizes) {
-      push(
-        base.replace(
-          /^(https?:\/\/(?:wx|ww)\d+\.sinaimg\.cn\/)(?:cmw\d+|mw\d+|orj\d+|thumb\d+|thumbnail|bmiddle|square|sq\d+|wap\d+|small|oslarge|large)(?=\/)/i,
-          '$1' + size
-        )
-      )
-    }
-    if (/\.gif(?:$|\?)/i.test(base)) {
-      push(base.replace(/\.gif(?:$|\?)/i, '.jpg'))
-      push(base.replace(/\.gif(?:$|\?)/i, '.png'))
-    }
-    return out
-  }
-
-  // sinaimg refuses non-weibo Referers (localhost / utags.link get 403).
-  // Inline as data URL so the webapp <img> can actually render the cover.
-  async function materializeCoverForWebapp(cover) {
-    if (!cover || typeof cover !== 'string') return cover
-    if (cover.startsWith('data:')) return cover
-    if (!/sinaimg\.cn/i.test(cover)) return cover
-
-    const candidates = weiboImageSizeVariants(cover)
-    const headerSets = [
-      {
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        Referer: 'https://weibo.com/',
-      },
-      // Some TM/browser builds strip Referer; page-origin request may still pass.
-      {
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-      },
-    ]
-
-    for (const url of candidates) {
-      for (const headers of headerSets) {
-        try {
-          const res = await gmXhr({
-            method: 'GET',
-            url,
-            responseType: 'arraybuffer',
-            anonymous: false,
-            headers,
-            timeout: 20000,
-          })
-          if (!res || res.status < 200 || res.status >= 300 || !res.response) {
-            continue
-          }
-          const headerMatch = String(res.responseHeaders || '').match(
-            /content-type:\s*([^\s;]+)/i
-          )
-          const mime = (headerMatch && headerMatch[1]) || 'image/jpeg'
-          if (!/^image\//i.test(mime)) continue
-          const b64 = arrayBufferToBase64(res.response)
-          // Keep localStorage usable; skip huge animated GIFs and try smaller.
-          if (!b64 || b64.length > 700000) {
-            console.warn(
-              '[utags-ext-post-cover] cover too large to inline',
-              url,
-              b64 && b64.length
-            )
-            continue
-          }
-          const dataUrl = 'data:' + mime + ';base64,' + b64
-          console.info(
-            '[utags-ext-post-cover] inlined sinaimg cover',
-            url,
-            Math.round(b64.length / 1024) + 'kb'
-          )
-          return dataUrl
-        } catch (error) {
-          console.warn(
-            '[utags-ext-post-cover] inline sinaimg failed',
-            url,
-            error
-          )
-        }
-      }
-    }
-    // Never fall back to Weibo HTTP — it cannot be displayed in the webapp.
-    console.warn(
-      '[utags-ext-post-cover] failed to inline weibo cover; not storing HTTP',
-      String(cover).slice(0, 80)
-    )
-    return ''
-  }
-
   async function finishForceRefresh(key, cover, extraKeys) {
     if (forceFinished || persistedForceKeys.has(key)) return
     forceFinished = true
     persistedForceKeys.add(key)
-    // Weibo CDN must become data:; never persist sinaimg HTTP.
-    let safeCover = await materializeCoverForWebapp(cover)
-    if (isWeiboHttpCover(safeCover)) safeCover = ''
+    const safeCover =
+      typeof cover === 'string' && /^https?:/i.test(cover) ? cover : ''
     if (!safeCover) {
       console.warn(
-        '[utags-ext-post-cover] finishForceRefresh aborted; no storable cover',
+        '[utags-ext-post-cover] finishForceRefresh aborted; no HTTP cover',
         key
       )
       clearRefreshMarker()
@@ -955,9 +790,6 @@
     }
     if (SITE === 'tumblr') {
       return marked.closest(TUMBLR_CARD) || marked.parentElement
-    }
-    if (SITE === 'weibo') {
-      return marked.closest(WEIBO_CARD)
     }
     return null
   }
@@ -1219,554 +1051,6 @@
     return ''
   }
 
-  // --- Weibo ---
-
-  // Signed ?KID=&Expires=&ssig= avatar/media URLs only load on weibo.com.
-  // Strip the signature so the webapp (localhost / utags.link) can display them.
-  function stripWeiboImageSignature(url) {
-    try {
-      const parsed = new URL(url)
-      if (!/(^|\.)sinaimg\.cn$/i.test(parsed.hostname)) return url
-      parsed.search = ''
-      parsed.hash = ''
-      return parsed.href
-    } catch {
-      return String(url).split('?')[0].split('#')[0]
-    }
-  }
-
-  function largerWeiboImage(url) {
-    return stripWeiboImageSignature(url).replace(
-      /^(https?:\/\/wx\d+\.sinaimg\.cn\/)(?:cmw\d+|mw\d+|orj\d+|thumb\d+|thumbnail|bmiddle|square|sq\d+|wap\d+|small|oslarge|large)(?=\/)/i,
-      '$1large'
-    )
-  }
-
-  function largerWeiboAvatar(url) {
-    return stripWeiboImageSignature(url)
-      .replace(
-        /(:\/\/tvax?\d+\.sinaimg\.cn\/crop\.\d+\.\d+\.\d+\.\d+)\.\d+(?=\/)/i,
-        '$1.180'
-      )
-      .replace(
-        /(:\/\/tvax?\d+\.sinaimg\.cn\/)(?:\d+|orj\d+|mw\d+|thumb\d+|square|small|bmiddle)(?=\/)/i,
-        '$1orj480'
-      )
-  }
-
-  function isJunkWeiboMedia(url) {
-    if (/:\/\/tvax?\d+\.sinaimg\.cn\//i.test(url) || /\/crop\.\d/i.test(url)) {
-      return true
-    }
-    if (/:\/\/h5\.sinaimg\.cn\//i.test(url)) return true
-    return /expression|\/emoji\/|face\.t\.sinajs|img\.t\.sinajs|timeline_card_small_web_default|\/svip_|\/vip_|_vip\.|vipicon|\/level_/i.test(
-      url
-    )
-  }
-
-  function isWeiboAuthorAvatarEl(el) {
-    const url = absoluteHttpUrl(rawImageUrl(el))
-    if (/:\/\/tvax?\d+\.sinaimg\.cn\//i.test(url) || /\/crop\.\d/i.test(url)) {
-      return true
-    }
-    let node = el
-    for (let i = 0; i < 6 && node; i++) {
-      const className = typeof node.className === 'string' ? node.className : ''
-      if (
-        /woo-avatar|avator|\bavatar\b|Head_|head-img|face|profile/i.test(
-          className
-        )
-      ) {
-        return true
-      }
-      node = node.parentElement
-    }
-    return false
-  }
-
-  function isWeiboAvatarOrIcon(el) {
-    if (isWeiboAuthorAvatarEl(el)) return true
-    let node = el
-    for (let i = 0; i < 4 && node; i++) {
-      const className = typeof node.className === 'string' ? node.className : ''
-      if (/woo-icon|svip|vipicon|icon-vip|ScreenName_icon/i.test(className)) {
-        return true
-      }
-      node = node.parentElement
-    }
-    return false
-  }
-
-  function isInsideWeiboNested(el, card) {
-    const nested = el.closest(WEIBO_NESTED)
-    return Boolean(nested && card.contains(nested))
-  }
-
-  function isInsideWeiboComment(el, card) {
-    const comment = el.closest(
-      '[class*="Comment_"], .card-comment, [class*="commentlist"], [class*="RepostComment"]'
-    )
-    return Boolean(comment && card.contains(comment))
-  }
-
-  function isInWeiboToolbar(el, card) {
-    const bar = el.closest('[class*="toolbar"], .card-act, .m-auto-box')
-    return Boolean(bar && card.contains(bar))
-  }
-
-  function firstWeiboCoverIn(root, card, skipNested) {
-    const preferred = root.querySelectorAll(
-      [
-        'a[href*="layerid"] img',
-        '[class*="picture"] img',
-        '[class*="Picture"] img',
-        '[class*="photo"] img',
-        '[class*="Photo"] img',
-        '[class*="media"] img',
-        '[class*="Media"] img',
-        '[class*="woo-picture"] img',
-        'img[src*=".gif"]',
-        'video[poster]',
-        'video',
-      ].join(',')
-    )
-    const general = root.querySelectorAll('img, video[poster], video')
-    const seen = new Set()
-    const ordered = []
-    for (const list of [preferred, general]) {
-      for (const el of list) {
-        if (seen.has(el)) continue
-        seen.add(el)
-        ordered.push(el)
-      }
-    }
-    for (const el of ordered) {
-      if (skipNested && isInsideWeiboNested(el, card)) continue
-      if (
-        isInsideWeiboComment(el, card) ||
-        isInWeiboToolbar(el, card) ||
-        isWeiboAvatarOrIcon(el) ||
-        isTinyImage(el, 48)
-      ) {
-        continue
-      }
-      let url = absoluteHttpUrl(rawImageUrl(el))
-      // 动图常渲染成无 poster 的 video；退回邻近预览图。
-      if (!url && el.tagName === 'VIDEO') {
-        const wrap =
-          el.closest(
-            '[class*="picture"], [class*="Picture"], [class*="media"], [class*="Media"], [class*="woo-picture"]'
-          ) || el.parentElement
-        if (wrap) {
-          for (const img of wrap.querySelectorAll('img')) {
-            const src = absoluteHttpUrl(rawImageUrl(img))
-            if (src && !isJunkWeiboMedia(src)) {
-              url = src
-              break
-            }
-          }
-        }
-      }
-      url = largerWeiboImage(url)
-      if (!url || isJunkWeiboMedia(url)) continue
-      return url
-    }
-    return ''
-  }
-
-  function pickWeiboPicInfoUrl(info) {
-    if (!info || typeof info !== 'object') return ''
-    const type = String(info.type || '').toLowerCase()
-    // 动图/live：优先较小静态预览，避免整份 GIF 太大无法内联。
-    const isMotion =
-      type === 'gif' || type === 'livephoto' || type === 'live'
-    const order = isMotion
-      ? [
-          'bmiddle',
-          'large',
-          'thumbnail',
-          'orj480',
-          'mw690',
-          'largest',
-          'original',
-          'mw2000',
-        ]
-      : ['largest', 'original', 'mw2000', 'large', 'bmiddle', 'thumbnail']
-
-    const urls = []
-    for (const key of order) {
-      const item = info[key]
-      const url = typeof item === 'string' ? item : item && item.url
-      if (url && isHttpUrl(url)) urls.push(url)
-    }
-    if (!urls.length) return ''
-    if (isMotion) {
-      const still = urls.find((url) => !/\.gif(?:$|\?)/i.test(url))
-      if (still) return largerWeiboImage(still)
-    }
-    return largerWeiboImage(urls[0])
-  }
-
-  function coverFromWeiboMixMediaItem(item) {
-    if (!item || typeof item !== 'object') return ''
-    const type = String(item.type || '').toLowerCase()
-    const data = item.data && typeof item.data === 'object' ? item.data : item
-    const dataType = String(data.type || type || '').toLowerCase()
-
-    // First item is video → video cover only.
-    if (type === 'video') {
-      const pic =
-        (data.pic_info && pickWeiboPicInfoUrl(data.pic_info)) ||
-        (data.cover && (typeof data.cover === 'string' ? data.cover : data.cover.url)) ||
-        (data.page_pic &&
-          (typeof data.page_pic === 'string' ? data.page_pic : data.page_pic.url)) ||
-        data.pic ||
-        ''
-      return pic && isHttpUrl(String(pic)) ? largerWeiboImage(String(pic)) : ''
-    }
-
-    // pic / gif / livephoto → still image cover (not the motion video stream).
-    if (
-      type === 'pic' ||
-      type === 'gif' ||
-      type === 'livephoto' ||
-      dataType === 'gif' ||
-      dataType === 'livephoto' ||
-      dataType === 'live' ||
-      !type
-    ) {
-      const fromInfo = pickWeiboPicInfoUrl(
-        data.pic_info || Object.assign({ type: dataType || type }, data)
-      )
-      if (fromInfo) return fromInfo
-      if (typeof data.url === 'string' && isHttpUrl(data.url)) {
-        return largerWeiboImage(data.url)
-      }
-    }
-
-    return ''
-  }
-
-  // Priority: first own media item (pic or video cover) → page_info →
-  // repost first media → author avatar (handled by caller).
-  function mediaCoverFromWeiboStatus(status) {
-    if (!status || typeof status !== 'object') return ''
-
-    // Mixed pic+video posts: only the first mix_media item.
-    // pic → that image; video → that video's cover.
-    const items =
-      status.mix_media_info && Array.isArray(status.mix_media_info.items)
-        ? status.mix_media_info.items
-        : []
-    if (items.length) {
-      const first = coverFromWeiboMixMediaItem(items[0])
-      if (first) return first
-    }
-
-    const infos = status.pic_infos
-    const ids = Array.isArray(status.pic_ids) ? status.pic_ids : []
-    if (infos && ids.length) {
-      for (const id of ids) {
-        const url = pickWeiboPicInfoUrl(infos[id])
-        if (url) return url
-      }
-    }
-    if (infos && typeof infos === 'object') {
-      for (const info of Object.values(infos)) {
-        const url = pickWeiboPicInfoUrl(info)
-        if (url) return url
-      }
-    }
-
-    const page = status.page_info
-    if (page) {
-      const media = page.media_info || page.mediaInfo || {}
-      const mediaCover =
-        media.big_pic_info ||
-        media.cover_image ||
-        media.cover ||
-        media.page_pic ||
-        media.pic ||
-        ''
-      if (typeof mediaCover === 'string' && isHttpUrl(mediaCover)) {
-        return largerWeiboImage(mediaCover)
-      }
-      if (mediaCover && mediaCover.url && isHttpUrl(mediaCover.url)) {
-        return largerWeiboImage(mediaCover.url)
-      }
-      if (typeof page.page_pic === 'string' && isHttpUrl(page.page_pic)) {
-        return largerWeiboImage(page.page_pic)
-      }
-      if (page.page_pic && page.page_pic.url && isHttpUrl(page.page_pic.url)) {
-        return largerWeiboImage(page.page_pic.url)
-      }
-      const cards = Array.isArray(page.cards) ? page.cards : []
-      for (const card of cards) {
-        const url =
-          (card && card.pic_info && pickWeiboPicInfoUrl(card.pic_info)) ||
-          (card && card.page_pic && card.page_pic.url) ||
-          ''
-        if (url && isHttpUrl(url)) return largerWeiboImage(url)
-      }
-    }
-    return ''
-  }
-
-  function coverFromWeiboStatusPayload(data) {
-    if (!data || typeof data !== 'object') return ''
-
-    const own = mediaCoverFromWeiboStatus(data)
-    if (own) return own
-
-    const quoted = mediaCoverFromWeiboStatus(data.retweeted_status)
-    if (quoted) return quoted
-
-    const user = data.user || {}
-    const avatar =
-      user.avatar_hd ||
-      user.avatar_large ||
-      user.profile_image_url ||
-      user.avatar_hd_url ||
-      ''
-    return avatar && isHttpUrl(avatar) ? largerWeiboAvatar(String(avatar)) : ''
-  }
-
-  function weiboStatusIdsFromHref(href) {
-    const ids = []
-    const push = (value) => {
-      if (!value || ids.includes(value)) return
-      ids.push(String(value))
-    }
-    try {
-      const url = new URL(href, location.href)
-      const layerid = url.searchParams.get('layerid')
-      // layerid is the reliable numeric mid for the media/status being viewed.
-      if (layerid && /^\d+$/.test(layerid)) push(layerid)
-      const path = url.pathname
-      const detail = path.match(/\/(?:detail|status)\/(\d+)/i)
-      if (detail) push(detail[1])
-      const mid = path.match(/\/(?:u\/)?\d+\/([A-Za-z0-9]+)/i)
-      if (mid) push(mid[1])
-    } catch {
-      // ignore
-    }
-    return ids
-  }
-
-  function gmXhr(options) {
-    return new Promise((resolve, reject) => {
-      const req = {
-        ...options,
-        onload(res) {
-          resolve(res)
-        },
-        onerror(err) {
-          reject(err || new Error('GM_xmlhttpRequest failed'))
-        },
-        ontimeout() {
-          reject(new Error('GM_xmlhttpRequest timeout'))
-        },
-      }
-      if (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function') {
-        GM.xmlHttpRequest(req)
-        return
-      }
-      if (typeof GM_xmlhttpRequest === 'function') {
-        GM_xmlhttpRequest(req)
-        return
-      }
-      reject(new Error('GM_xmlhttpRequest unavailable'))
-    })
-  }
-
-  function isWeiboStatusPayload(data) {
-    return Boolean(
-      data &&
-        typeof data === 'object' &&
-        (data.id || data.idstr || data.mid || data.mblogid || data.user)
-    )
-  }
-
-  async function fetchWeiboStatusById(id) {
-    const endpoint =
-      'https://weibo.com/ajax/statuses/show?id=' +
-      encodeURIComponent(id) +
-      '&locale=zh-CN&isGetLongText=true'
-
-    // Prefer page fetch so Weibo login cookies are definitely included.
-    try {
-      const pageFetch =
-        (typeof unsafeWindow !== 'undefined' && unsafeWindow.fetch) ||
-        (typeof fetch === 'function' ? fetch : null)
-      if (pageFetch) {
-        const res = await pageFetch.call(unsafeWindow || window, endpoint, {
-          method: 'GET',
-          credentials: 'include',
-          headers: {
-            Accept: 'application/json, text/plain, */*',
-          },
-        })
-        if (res && res.ok) {
-          const data = await res.json()
-          if (isWeiboStatusPayload(data)) return data
-        }
-      }
-    } catch (error) {
-      console.warn('[utags-ext-post-cover] weibo page fetch failed', id, error)
-    }
-
-    const res = await gmXhr({
-      method: 'GET',
-      url: endpoint,
-      responseType: 'json',
-      anonymous: false,
-      headers: {
-        Accept: 'application/json, text/plain, */*',
-        Referer: 'https://weibo.com/',
-      },
-      timeout: 15000,
-    })
-    if (!res || res.status < 200 || res.status >= 300) {
-      throw new Error('weibo show status ' + ((res && res.status) || '?'))
-    }
-    let data = res.response
-    if (typeof data === 'string') {
-      try {
-        data = JSON.parse(data)
-      } catch {
-        data = null
-      }
-    }
-    if (!isWeiboStatusPayload(data)) {
-      throw new Error('weibo show empty payload')
-    }
-    return data
-  }
-
-  async function coverFromWeiboApi(href) {
-    const ids = weiboStatusIdsFromHref(href)
-    // Also try ids from the live location (layerid may appear after SPA navigation).
-    for (const id of weiboStatusIdsFromHref(location.href)) {
-      if (!ids.includes(id)) ids.push(id)
-    }
-    for (const key of collectForceKeys()) {
-      for (const id of weiboStatusIdsFromHref(key)) {
-        if (!ids.includes(id)) ids.push(id)
-      }
-    }
-    for (const id of ids) {
-      try {
-        const data = await fetchWeiboStatusById(id)
-        const cover = coverFromWeiboStatusPayload(data)
-        if (cover) {
-          console.info('[utags-ext-post-cover] weibo api cover', id, cover)
-          return cover
-        }
-      } catch (error) {
-        console.warn('[utags-ext-post-cover] weibo api failed', id, error)
-      }
-    }
-    return ''
-  }
-
-  function coverFromWeiboAvatarOnly(card) {
-    const roots = []
-    if (card) roots.push(card)
-    if (document.body) roots.push(document.body)
-    roots.push(document)
-
-    for (const root of roots) {
-      if (!root || !root.querySelectorAll) continue
-      for (const el of root.querySelectorAll(
-        'img[src*="tvax"], img[src*="tva"], img[src*="crop."], img'
-      )) {
-        if (card && isInsideWeiboComment(el, card)) continue
-        const url = absoluteHttpUrl(rawImageUrl(el))
-        if (!url || /:\/\/h5\.sinaimg\.cn\//i.test(url)) continue
-        if (
-          /:\/\/tvax?\d+\.sinaimg\.cn\//i.test(url) ||
-          /\/crop\.\d/i.test(url) ||
-          isWeiboAuthorAvatarEl(el)
-        ) {
-          return largerWeiboAvatar(url)
-        }
-      }
-    }
-    return ''
-  }
-
-  async function coverFromWeiboAvatarApi(href) {
-    const ids = weiboStatusIdsFromHref(href)
-    for (const id of weiboStatusIdsFromHref(location.href)) {
-      if (!ids.includes(id)) ids.push(id)
-    }
-    for (const id of ids) {
-      try {
-        const data = await fetchWeiboStatusById(id)
-        const user = (data && data.user) || {}
-        const avatar =
-          user.avatar_hd ||
-          user.avatar_large ||
-          user.profile_image_url ||
-          user.avatar_hd_url ||
-          ''
-        if (avatar && isHttpUrl(avatar)) {
-          return largerWeiboAvatar(String(avatar))
-        }
-      } catch (error) {
-        console.warn('[utags-ext-post-cover] weibo avatar api failed', id, error)
-      }
-    }
-    return ''
-  }
-
-  function coverFromWeibo(card) {
-    // 1) Own media (skip nested quote / comment blocks).
-    const own = firstWeiboCoverIn(card, card, true)
-    if (own) return own
-
-    // 2) Quoted / reposted media — higher priority than author avatar.
-    for (const quote of card.querySelectorAll(
-      '[class*="Feed_retweet"], .retweet, [class*="Feed_re"], [class*="Repost_"]'
-    )) {
-      if (isInsideWeiboComment(quote, card)) continue
-      const quoted = firstWeiboCoverIn(quote, card, false)
-      if (quoted) return quoted
-    }
-    for (const el of card.querySelectorAll('img, video[poster]')) {
-      if (!isInsideWeiboNested(el, card) || isInsideWeiboComment(el, card)) {
-        continue
-      }
-      if (
-        isInWeiboToolbar(el, card) ||
-        isWeiboAvatarOrIcon(el) ||
-        isTinyImage(el, 48)
-      ) {
-        continue
-      }
-      const url = largerWeiboImage(absoluteHttpUrl(rawImageUrl(el)))
-      if (!url || isJunkWeiboMedia(url)) continue
-      return url
-    }
-
-    // 3) Author avatar.
-    for (const el of card.querySelectorAll('img')) {
-      if (isInsideWeiboNested(el, card) || isInsideWeiboComment(el, card)) {
-        continue
-      }
-      if (!isWeiboAuthorAvatarEl(el)) continue
-      const url = largerWeiboAvatar(absoluteHttpUrl(rawImageUrl(el)))
-      if (!url || /:\/\/h5\.sinaimg\.cn\//i.test(url)) continue
-      if (
-        /:\/\/tvax?\d+\.sinaimg\.cn\//i.test(url) ||
-        /\.(?:jpe?g|png|gif|webp)(?:$|\?)/i.test(url)
-      ) {
-        return url
-      }
-    }
-    return ''
-  }
-
   function findCover(captain) {
     const marked = findMarkedElement(captain)
     const root = findPostRoot(marked)
@@ -1779,7 +1063,6 @@
     if (SITE === 'x') return coverFromX(root)
     if (SITE === 'threads') return coverFromThreads(root, key)
     if (SITE === 'tumblr') return coverFromTumblr(root)
-    if (SITE === 'weibo') return coverFromWeibo(root)
     return ''
   }
 
@@ -1788,7 +1071,6 @@
     if (SITE === 'x') return coverFromX(root)
     if (SITE === 'threads') return coverFromThreads(root, key)
     if (SITE === 'tumblr') return coverFromTumblr(root)
-    if (SITE === 'weibo') return coverFromWeibo(root)
     return ''
   }
 
@@ -1827,20 +1109,6 @@
     if (SITE === 'tumblr') {
       return document.querySelector(TUMBLR_CARD)
     }
-    if (SITE === 'weibo') {
-      const cards = document.querySelectorAll(WEIBO_CARD)
-      if (!FORCE_PAGE_KEY) return cards[0] || null
-      for (const card of cards) {
-        for (const link of card.querySelectorAll('a[href]')) {
-          const href = link.getAttribute('href') || ''
-          if (/weibo\.com|\/detail\/|\/status\//i.test(href) &&
-              keysLooselyMatch(href, FORCE_PAGE_KEY)) {
-            return card
-          }
-        }
-      }
-      return cards[0] || null
-    }
     return null
   }
 
@@ -1858,7 +1126,7 @@
       if (!FORCE_PAGE_KEY || keysLooselyMatch(link, FORCE_PAGE_KEY)) push(link)
     }
     for (const el of document.querySelectorAll(
-      'a[href*="/post/"], a[href*="/status/"], a[href*="/detail/"], a[href*="weibo.com/"]'
+      'a[href*="/post/"], a[href*="/status/"]'
     )) {
       const href = el.getAttribute('href') || ''
       if (!href) continue
@@ -1877,42 +1145,11 @@
     return keys[0] || pageBookmarkKey()
   }
 
-  let weiboApiInFlight = false
   async function tryForceExtractFromPage() {
     if (!isForceRefreshMode()) return
     const keys = collectForceKeys()
     const key = keys[0] || FORCE_PAGE_KEY || pageBookmarkKey()
     const root = findForcePageRoot()
-
-    // Weibo: API first (own pics → video cover → repost pics → avatar),
-    // then DOM, then avatar fallbacks.
-    if (SITE === 'weibo') {
-      if (weiboApiInFlight) return
-      weiboApiInFlight = true
-      try {
-        let cover = await coverFromWeiboApi(key)
-        if (!cover) cover = coverFromRoot(root, key)
-        if (!cover) cover = coverFromWeiboAvatarOnly(root)
-        if (!cover) cover = coverFromWeiboAvatarOnly(document.body)
-        if (!cover) cover = await coverFromWeiboAvatarApi(key)
-        if (cover && isHttpUrl(cover)) {
-          console.info('[utags-ext-post-cover] weibo cover', key, cover)
-          await finishForceRefresh(key, cover, keys)
-          return
-        }
-        console.warn(
-          '[utags-ext-post-cover] weibo cover still empty',
-          key,
-          'force=',
-          FORCE_REFRESH,
-          'pageKey=',
-          FORCE_PAGE_KEY
-        )
-      } finally {
-        weiboApiInFlight = false
-      }
-      return
-    }
 
     const cover = coverFromRoot(root, key)
     if (!cover || !isHttpUrl(cover)) return
@@ -1937,23 +1174,6 @@
       captain.setAttribute('data-utags_meta', next)
     }
   }
-
-  // Weibo HTTP covers must not reach saveBookmark via data-utags_meta.
-  async function coverForMetaWrite(cover) {
-    if (!cover) return ''
-    if (cover.startsWith('data:')) return cover
-    if (SITE === 'weibo' || /sinaimg\.cn/i.test(cover)) {
-      const inlined = await materializeCoverForWebapp(cover)
-      if (inlined && String(inlined).startsWith('data:')) return inlined
-      console.warn(
-        '[utags-ext-post-cover] refuse writing http weibo cover into meta',
-        String(cover).slice(0, 80)
-      )
-      return ''
-    }
-    return cover
-  }
-
   function syncCaptain(captain) {
     const key = captain.getAttribute('data-utags_key')
     if (!key) return
@@ -1964,20 +1184,11 @@
       storedCovers.set(key, '')
       const cover = findCover(captain)
       if (!cover || !isHttpUrl(cover)) return
-      void (async () => {
-        const safeCover = await coverForMetaWrite(cover)
-        // Still persist/publish even if meta write is skipped (inline failed).
-        if (safeCover) {
-          const latest = readMeta(captain)
-          if (latest && latest.coverImage !== safeCover) {
-            latest.coverImage = safeCover
-            writeMeta(captain, latest)
-          }
-          await finishForceRefresh(key, safeCover)
-          return
-        }
-        await finishForceRefresh(key, cover)
-      })()
+      if (meta.coverImage !== cover) {
+        meta.coverImage = cover
+        writeMeta(captain, meta)
+      }
+      void finishForceRefresh(key, cover)
       return
     }
 
@@ -1994,16 +1205,10 @@
     const cover = findCover(captain)
     if (!cover || !isHttpUrl(cover) || meta.coverImage === cover) return
     if (meta.coverImage && meta.coverImage !== cover) return
-    void (async () => {
-      const safeCover = await coverForMetaWrite(cover)
-      if (!safeCover) return
-      const latest = readMeta(captain)
-      if (!latest) return
-      if (latest.coverImage === safeCover) return
-      if (latest.coverImage && latest.coverImage !== safeCover) return
-      latest.coverImage = safeCover
-      writeMeta(captain, latest)
-    })()
+    if (meta.coverImage !== cover) {
+      meta.coverImage = cover
+      writeMeta(captain, meta)
+    }
   }
 
   let scheduled = false
@@ -2084,7 +1289,7 @@
     void loadInitialStore().then(schedule)
     schedule()
     startForceRetryLoop()
-    // Weibo strips URL flags; recover force mode from GM pending task.
+    // Recover force mode from GM pending task if URL flags were lost.
     void activatePendingForceRefresh().then((activated) => {
       if (!activated) return
       startForceRetryLoop()
