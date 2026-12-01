@@ -120,12 +120,10 @@
       delete old.dataset.utags_link
       delete old.dataset.utags_title
       delete old.dataset.utags_type
-      delete old.dataset.utags_cover
     }
   }
 
   function setPostData(button, container, postUrl) {
-    delete button.dataset.utags_cover
     const values = {
       utags_link: postUrl,
       utags_title: getPostTitle(container, postUrl),
