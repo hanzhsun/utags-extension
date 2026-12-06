@@ -4,9 +4,9 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.3
-// @description          Add UTags to individual Threads posts via the post permalink.
-// @description:zh-CN    通过 Threads 帖子的时间 permalink 添加 UTags 标签。
+// @version              0.1.4
+// @description          Add UTags to individual Threads posts from the Repost button.
+// @description:zh-CN    通过 Threads 帖子的 Repost 按钮添加 UTags 标签。
 // @author               hanzhsun
 // @license              MIT
 // @match                https://threads.com/*
@@ -18,8 +18,8 @@
 // ==/UserScript==
 //
 // Requires the UTags main script with support for data-utags_link and icon buttons.
-// Hang on the time permalink <a> (stable valid http(s) link) instead of the Repost
-// div[role=button], which Threads frequently remounts and can drop in-session tags.
+// Hang on Repost (same strategy as X retweet). Bookmarks vanishing on utags.link
+// is handled by utags-ext-bookmark-guard, not by the hang target.
 ;(() => {
   'use strict'
 
@@ -27,8 +27,12 @@
   const POST_CONTAINER_SELECTOR =
     'article, [role="article"], [data-pressable-container="true"]'
   const REPOST_LABEL_RE = /^(repost|unrepost|remove repost|转发|轉發)\b/i
-  const OLD_ACTION_MARKER_SELECTOR =
-    'button[data-utags_type="post"][data-utags_link], [role="button"][data-utags_type="post"][data-utags_link]'
+  // Clear leftover markers from deprecated 0.1.3 permalink hang.
+  const STALE_MARKER_SELECTOR = [
+    'a[href*="/post/"][data-utags_type="post"][data-utags_link]',
+    'button[data-utags_type="post"][data-utags_link]',
+    '[role="button"][data-utags_type="post"][data-utags_link]',
+  ].join(', ')
 
   function getPostUrl(href) {
     try {
@@ -49,7 +53,6 @@
   }
 
   function labelOf(el) {
-    // SVG <title> uses lowercase tagName in HTML documents.
     if (el.tagName === 'TITLE' || el.tagName === 'title') {
       return (el.textContent || '').trim()
     }
@@ -61,7 +64,11 @@
       if (isInsideNestedCard(el, container)) continue
       if (!REPOST_LABEL_RE.test(labelOf(el))) continue
       const button = el.closest('button, [role="button"]')
-      if (!button || !container.contains(button) || isInsideNestedCard(button, container)) {
+      if (
+        !button ||
+        !container.contains(button) ||
+        isInsideNestedCard(button, container)
+      ) {
         continue
       }
       return button
@@ -77,28 +84,21 @@
       container && depth < 12;
       depth++, container = container.parentElement
     ) {
-      if (container.matches?.(POST_CONTAINER_SELECTOR) && findPermalink(container)) {
-        return container
-      }
       if (findRepostButton(container)) return container
     }
     return null
   }
 
-  function findPermalink(container) {
+  function getPrimaryPostUrl(container) {
     let fallback = null
     for (const link of container.querySelectorAll(POST_LINK_SELECTOR)) {
       if (isInsideNestedCard(link, container)) continue
-      if (!getPostUrl(link.getAttribute('href') || '')) continue
-      if (link.querySelector('time') || link.closest('time')) return link
-      if (!fallback) fallback = link
+      const postUrl = getPostUrl(link.getAttribute('href') || '')
+      if (!postUrl) continue
+      if (link.querySelector('time') || link.closest('time')) return postUrl
+      if (!fallback) fallback = postUrl
     }
     return fallback
-  }
-
-  function getPrimaryPostUrl(container) {
-    const permalink = findPermalink(container)
-    return permalink ? getPostUrl(permalink.getAttribute('href') || '') : null
   }
 
   function getPostTitle(container, postUrl) {
@@ -118,7 +118,11 @@
           .forEach((button) => button.remove())
         return copy.textContent?.replace(/\s+/g, ' ').trim() || ''
       })
-      .filter((text) => text && (!username || text.replace(/^@/, '').toLowerCase() !== username))
+      .filter(
+        (text) =>
+          text &&
+          (!username || text.replace(/^@/, '').toLowerCase() !== username)
+      )
       .sort((a, b) => b.length - a.length)
 
     const title = candidates[0]
@@ -134,14 +138,14 @@
 
   function clearPostMarkers(container, keep) {
     for (const old of container.querySelectorAll(
-      '[data-utags_type="post"][data-utags_link], ' + OLD_ACTION_MARKER_SELECTOR
+      '[data-utags_type="post"][data-utags_link], ' + STALE_MARKER_SELECTOR
     )) {
       if (old === keep || isInsideNestedCard(old, container)) continue
       clearDataset(old)
     }
   }
 
-  function setPostData(target, container, postUrl) {
+  function setPostData(button, container, postUrl) {
     const values = {
       utags_link: postUrl,
       utags_title: getPostTitle(container, postUrl),
@@ -149,15 +153,15 @@
     }
     for (const [name, value] of Object.entries(values)) {
       if (value) {
-        if (target.dataset[name] !== value) target.dataset[name] = value
+        if (button.dataset[name] !== value) button.dataset[name] = value
       } else {
-        delete target.dataset[name]
+        delete button.dataset[name]
       }
     }
   }
 
   function processPosts() {
-    const processedTargets = new Set()
+    const processedButtons = new Set()
     const processedContainers = new Set()
     for (const link of document.querySelectorAll(POST_LINK_SELECTOR)) {
       if (!getPostUrl(link.getAttribute('href') || '')) continue
@@ -166,15 +170,13 @@
       if (!container || processedContainers.has(container)) continue
       processedContainers.add(container)
 
-      const permalink = findPermalink(container)
-      const postUrl = permalink
-        ? getPostUrl(permalink.getAttribute('href') || '')
-        : getPrimaryPostUrl(container)
-      if (!permalink || !postUrl || processedTargets.has(permalink)) continue
+      const postUrl = getPrimaryPostUrl(container)
+      const repostButton = findRepostButton(container)
+      if (!postUrl || !repostButton || processedButtons.has(repostButton)) continue
 
-      clearPostMarkers(container, permalink)
-      processedTargets.add(permalink)
-      setPostData(permalink, container, postUrl)
+      clearPostMarkers(container, repostButton)
+      processedButtons.add(repostButton)
+      setPostData(repostButton, container, postUrl)
     }
   }
 
@@ -182,27 +184,23 @@
     if (document.getElementById('utags-threads-post-style')) return
     const style = document.createElement('style')
     style.id = 'utags-threads-post-style'
-    // object-position 200% 50% = to the right of the target; 0% 200% = below.
     style.textContent = `
-:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link] {
-  max-width: fit-content !important;
-}
-:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_0,
-:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_1 {
+:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]+.utags_ul_0,
+:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]+.utags_ul_1 {
   object-position: 200% 50%;
   --utags-notag-ul-disply: var(--utags-notag-ul-disply-5);
   --utags-notag-ul-height: var(--utags-notag-ul-height-5);
   --utags-notag-ul-position: var(--utags-notag-ul-position-5);
   --utags-notag-ul-top: var(--utags-notag-ul-top-5);
-  --utags-notag-captain-tag-top: var(--utags-notag-captain-tag-top-5);
-  --utags-notag-captain-tag-left: var(--utags-notag-captain-tag-left-5);
+  --utags-notag-captain-tag-top: 0px;
+  --utags-notag-captain-tag-left: -34px;
   --utags-captain-tag-background-color: var(--utags-captain-tag-background-color-overlap);
   z-index: 2;
 }
-:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) article:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) [role="article"]:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) [data-pressable-container="true"]:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag {
+:not(#a):not(#b):not(#c) article:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) [role="article"]:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) [data-pressable-container="true"]:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_tag {
   opacity: 1;
   width: calc(var(--utags-captain-tag-size) + 8px) !important;
   height: calc(var(--utags-captain-tag-size) + 8px) !important;

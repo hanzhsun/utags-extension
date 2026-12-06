@@ -7,10 +7,11 @@
 | ---------------------------------------------------- | ---------- | -------------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行      |
 | `utags-ext-x-tweet.user.js`                          | `0.1.2`    | X 推文扩展                     |
-| `utags-ext-threads-post.user.js`                     | `0.1.3`    | Threads 帖文                 |
+| `utags-ext-threads-post.user.js`                     | `0.1.4`    | Threads 帖文                 |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
 | `utags-ext-weibo-post.user.js`                       | `0.1.3`    | 微博帖文（仅打标）                  |
-| `utags-ext-post-cover.user.js`                       | `0.3`      | 帖文封面（X / Threads / Tumblr） |
+| `utags-ext-post-cover.user.js`                       | `0.3.1`    | 帖文封面（X / Threads / Tumblr） |
+| `utags-ext-bookmark-guard.user.js`                   | `0.1`      | 书签防抹（同步硬删 / 过期覆盖）          |
 | `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理微博封面                  |
 | `utags-ext-custom-rule-template.user.js`             | `0.1.0`    | 自定义规则模板（参考）                |
 
@@ -27,13 +28,18 @@
 1. 安装本仓库的 UTags 主脚本 `0.34.2.1`
 2. 安装对应站点的扩展
 3. 若需要书签封面，再安装 `utags-ext-post-cover.user.js`（**不含微博**）
-4. 刷新目标网站
+4. Threads / 书签「先出现再消失」且 **已删除里也没有**：再装 `utags-ext-bookmark-guard.user.js`
+5. 刷新目标网站与 utags.link
 
 官方原版无上述放行，单独装扩展无效。
 
+### Threads 书签消失（已删除里也没有）
+
+这不是 `._DELETED_` 软删，而是同步合并里的 **硬删**（`localDeletions` 直接 `delete` 掉 URL）：刚打的帖只在本地、时间戳又不被当成「上次同步之后的新改动」时，会被当成远端已删而抹掉。Merge Strategy 设置管不了这条路径；**不改主脚本**。
+
+处理：安装 `utags-ext-bookmark-guard.user.js`（站点 + utags.link 都要生效）。它会快照刚打的帖文书签，一旦被硬抹就写回并刷新 `updated`，让后续同步当成有效新改动。
+
 ---
-
-
 
 ## 主脚本（`🏷️ UTags - Add usertags to links-0.34.2.1.user.js`）
 
@@ -49,8 +55,6 @@
 
 ---
 
-
-
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。原版无上述放行，单独装扩展无效。
@@ -59,14 +63,10 @@
 
 - 曾写入 `data-utags_cover`（推文配图 / 视频封面 / 卡片图）；现封面由 `post-cover` 统一识别
 
-
-
 ### 0.1.1
 
 - 标签从浏览量按钮改挂到**转帖（retweet / unretweet）**按钮
 - 清理曾挂在浏览量上的旧标记
-
-
 
 ### 0.1
 
@@ -78,53 +78,37 @@
 
 ---
 
-
-
 ## Threads 扩展（`utags-ext-threads-post.user.js`）
 
+utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
+### 0.1.4
 
-### 0.1.3
+- 挂点固定为 **Repost**（与 X 同策略）；清理曾挂在时间 permalink / 旧操作按钮上的标记
+- 去掉改挂时间、轻推重挂等试验逻辑
 
-- 标签改挂到时间 permalink `<a>`（稳定 http(s) 链接），不再挂在会频繁重绘的 Repost `div[role=button]`
-- 标签显示在时间右侧（`1h` 后面），不落到下一行
-- 清理曾挂在 Repost / 操作按钮上的旧标记，避免同一帖重复出标
-- 修复 SVG `<title>` 大小写识别；SPA 滚动 / 前进后退时重新扫描
+### 0.1.3（已弃用）
 
-
+-  改挂时间 permalink、指望「时间节点不重绘就能保住标」——只谈 DOM，解释不了 utags.link 列表被硬抹
+-  `data-utags_link` 重挂同样无效。书签消失应使用 `bookmark-guard`
 
 ### 0.1.2
 
-- 标签挂在 Repost 按钮（由 SVG `<title>` / aria-label 识别），卡片含 `data-pressable-container`
-- 用户名统一小写；按卡片取主 permalink，忽略引用帖；避免挂到整行操作栏
-- 标签向左偏移贴齐 Repost 图标
-- 封面由 `post-cover` 统一识别
-
-
+- 标签挂在 Repost 按钮（SVG `<title>` / aria-label）；卡片含 `data-pressable-container`
+- 用户名统一小写；按卡片取主 permalink，忽略引用帖
+- 标签向左偏移贴齐 Repost；封面由 `post-cover` 统一识别
 
 ### 0.1.1
 
-- 标签从 Save 按钮改挂到 **Repost** 按钮
-- 标签向左偏移贴齐 Repost 图标，避免压到右侧 Share
-- 清理曾挂在 Save 等旧目标上的标记
-
-
+- 标签从 Save 改挂到 Repost；清理旧标记
 
 ### 0.1
 
-- 支持 `threads.com`、`www.threads.com` 及旧域名 `threads.net`、`www.threads.net`
-- 在帖子容器中识别 Save 按钮，并将 UTags 标签挂到该按钮
-- 使用帖子 permalink 作为书签链接，使用帖子正文作为标题
-- 提取标题时排除按钮、链接和时间等交互文本，因此 Translate 按钮不会写进标题
-- 通过 MutationObserver 处理动态加载和更新的帖子
+- 支持 `threads.com` / `threads.net`；最初挂在 Save；permalink 作书签键、正文作标题
 
 ---
 
-
-
 ## Tumblr 扩展（`utags-ext-tumblr-post.user.js`）
-
-
 
 ### 0.1
 
@@ -136,11 +120,7 @@
 
 ---
 
-
-
 ## 微博扩展（`utags-ext-weibo-post.user.js`）
-
-
 
 ### 0.1.3
 
@@ -149,13 +129,9 @@
 - 同一卡片支持多段 toolbar；卡片嵌套去重改为双向包含判断
 - `href` 变化、滚动、前进/后退时重新扫描
 
-
-
 ### 0.1.2
 
 - 曾写入 `data-utags_cover`（帖文首图 / 转发图 / 视频封面）；现本扩展只打标，**不写封面**（微博封面见下方 post-cover 说明）
-
-
 
 ### 0.1
 
@@ -168,8 +144,6 @@
 - MutationObserver 适配时间线；注入悬停显示样式
 
 ---
-
-
 
 ## 封面扩展（`utags-ext-post-cover.user.js`）
 
@@ -187,7 +161,10 @@
 - webapp 双击重提对微博无效
 - **主脚本不用改。** 若库里已有旧微博 / `data:` / `sinaimg` 封面，临时安装 `utags-ext-purge-cover.user.js` 跑一次，清理完禁用或删除即可
 
+### 0.3.1
 
+- `persistCover` 写入前再读、只合并封面；冲突重试；**不再** BroadcastChannel 整库快照（避免封面写入冲掉刚保存的 tags）
+- webapp 封面回写同样先再读再写
 
 ### 0.3
 
@@ -195,13 +172,9 @@
 - 仅保留 X / Threads / Tumblr 的 HTTP(S) 封面
 - webapp 强制重提桥接保留（GM pending / result / `__utagsApplyCoverRefresh`）
 
-
-
 ### 0.2.1
 
 - （已废弃）曾尝试 `data:` 封面只写 webapp、不进 GM
-
-
 
 ### 0.2
 
@@ -210,13 +183,9 @@
 - 优先级：本条配图 / 视频封面 / 链接卡片图 → 发帖人头像
 - webapp 卡片双击强制重提（GM pending + URL 标记 + 即时回写）
 
-
-
 ### 0.1.1
 
 - `@match` 增加 Threads、Tumblr
-
-
 
 ### 0.1
 
@@ -224,11 +193,20 @@
 
 ---
 
+## 书签防抹（`utags-ext-bookmark-guard.user.js`）
 
+**不改主脚本。** 针对「Threads 页标签还在，utags.link 先出现再消失、已删除也没有」。
+
+### 0.1
+
+- 快照帖文 URL（Threads `/post/`、X `/status/`、Tumblr post）
+- GM / webapp 被硬删时写回并刷新 `updated`
+- 写回 webapp 后派发 `updateBookmarksStore`；钩住 `localStorage.setItem` 防止同步再盖掉
+- GM ↔ webapp 对账；约每分钟刷新受保护帖时间戳
+
+---
 
 ## 清理脚本（`utags-ext-purge-cover.user.js`）
-
-
 
 ### 0.1.0
 
@@ -236,8 +214,6 @@
 - 跑完后请禁用或删除本脚本
 
 ---
-
-
 
 ## 许可
 

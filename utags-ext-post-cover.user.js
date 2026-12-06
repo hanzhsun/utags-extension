@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.3
+// @version              0.3.1
 // @description          Detect post media (or author avatar) on X / Threads / Tumblr and write HTTP(S) cover URLs into the bookmark. Weibo covers are not supported.
 // @description:zh-CN    在 X / Threads / Tumblr 打标时识别帖文配图并写入 HTTP(S) 书签封面。不支持微博封面。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -328,18 +328,10 @@
 
   // This is the key step the frontend refresh needs: write coverImage into
   // the same localStorage key the webapp reads (`utags-bookmarks`).
+  // Re-read immediately before write so a concurrent sync add is not wiped.
   function patchWebappBookmarksLocalStorage(payload) {
     const storage = getPageLocalStorage()
     if (!storage) return false
-    const raw = storage.getItem(WEBAPP_BOOKMARKS_KEY)
-    if (!raw) return false
-    let store
-    try {
-      store = JSON.parse(raw)
-    } catch {
-      return false
-    }
-    if (!store || typeof store !== 'object' || !store.data) return false
     const candidates = []
     const pushCandidate = (value) => {
       if (!value || candidates.includes(value)) return
@@ -350,9 +342,24 @@
     if (Array.isArray(payload.hrefs)) {
       for (const item of payload.hrefs) pushCandidate(item)
     }
+
+    const readStore = () => {
+      const raw = storage.getItem(WEBAPP_BOOKMARKS_KEY)
+      if (!raw) return null
+      try {
+        const store = JSON.parse(raw)
+        if (!store || typeof store !== 'object' || !store.data) return null
+        return store
+      } catch {
+        return null
+      }
+    }
+
+    const base = readStore()
+    if (!base) return false
     let key = ''
     for (const candidate of candidates) {
-      key = resolveWebappBookmarkKey(store, candidate)
+      key = resolveWebappBookmarkKey(base, candidate)
       if (key) break
     }
     if (!key) {
@@ -362,19 +369,23 @@
       )
       return false
     }
-    const entry = store.data[key]
+
+    const latest = readStore()
+    if (!latest) return false
+    const latestKey = resolveWebappBookmarkKey(latest, key) || key
+    const entry = latest.data[latestKey]
     if (!entry || typeof entry !== 'object') return false
     if (!entry.meta || typeof entry.meta !== 'object') entry.meta = {}
     // Cover-only; leave tags untouched.
     entry.meta.coverImage = payload.coverImage
     delete entry.meta.coverRefreshAt
     entry.meta.updated2 = Date.now()
-    if (!store.meta || typeof store.meta !== 'object') store.meta = {}
-    store.meta.updated = Date.now()
-    storage.setItem(WEBAPP_BOOKMARKS_KEY, JSON.stringify(store))
+    if (!latest.meta || typeof latest.meta !== 'object') latest.meta = {}
+    latest.meta.updated = Date.now()
+    storage.setItem(WEBAPP_BOOKMARKS_KEY, JSON.stringify(latest))
     console.info(
       '[utags-ext-post-cover] wrote coverImage into localStorage',
-      key,
+      latestKey,
       String(payload.coverImage).slice(0, 80)
     )
     return true
@@ -641,6 +652,10 @@
     return ''
   }
   // Cover-only write: never rewrite tags. HTTP(S) covers only.
+  // Must not clobber concurrent saveBookmark() writes (tag edits). Always
+  // re-read immediately before write and merge cover onto THAT snapshot.
+  // Do NOT BroadcastChannel the full store — a stale snapshot makes UTags
+  // replace its in-memory cache and tags vanish without reload.
   async function persistCover(key, cover) {
     if (!cover) return false
     if (typeof cover !== 'string' || !/^https?:/i.test(cover)) {
@@ -653,7 +668,7 @@
     if (persistInFlight) return false
     persistInFlight = true
     try {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 5; attempt++) {
         const raw = await gmGet(STORE_KEY)
         const store = parseStore(raw)
         if (!store || !store.data) return false
@@ -662,45 +677,78 @@
         const entry = store.data[storeKey]
         if (!entry || typeof entry !== 'object') return false
         if (!entry.meta || typeof entry.meta !== 'object') entry.meta = {}
-
-        // Field-level: only cover (+ updated2). Keep entry.tags and meta.updated.
-        entry.meta.coverImage = cover
-        delete entry.meta.coverRefreshAt
-        entry.meta.updated2 = Date.now()
-
         if (!store.meta || typeof store.meta !== 'object') store.meta = {}
-        store.meta.updated = Date.now()
 
-        const next = JSON.stringify(store)
+        if (entry.meta.coverImage === cover) {
+          storedCovers.set(storeKey, cover)
+          storedCovers.set(key, cover)
+          persistedForceKeys.add(key)
+          persistedForceKeys.add(storeKey)
+          return true
+        }
+
+        const baseUpdated = Number(store.meta.updated) || 0
+        const tagsSnapshot = JSON.stringify(entry.tags || [])
+
+        // Re-read right before mutate+write so we merge onto the newest store.
+        const rawLatest = await gmGet(STORE_KEY)
+        const latest = parseStore(rawLatest)
+        if (!latest || !latest.data) return false
+        if ((Number(latest.meta && latest.meta.updated) || 0) !== baseUpdated) {
+          continue
+        }
+
+        const latestKey = resolveStoreKey(latest, key) || storeKey
+        const latestEntry = latest.data[latestKey]
+        if (!latestEntry || typeof latestEntry !== 'object') return false
+        if (!latestEntry.meta || typeof latestEntry.meta !== 'object') {
+          latestEntry.meta = {}
+        }
+        if (!latest.meta || typeof latest.meta !== 'object') latest.meta = {}
+
+        // saveBookmark landed between the two reads — retry on that version.
+        if (JSON.stringify(latestEntry.tags || []) !== tagsSnapshot) {
+          continue
+        }
+        if (latestEntry.meta.coverImage === cover) {
+          storedCovers.set(latestKey, cover)
+          storedCovers.set(key, cover)
+          persistedForceKeys.add(key)
+          persistedForceKeys.add(latestKey)
+          return true
+        }
+
+        latestEntry.meta.coverImage = cover
+        delete latestEntry.meta.coverRefreshAt
+        latestEntry.meta.updated2 = Date.now()
+        latest.meta.updated = Date.now()
+
+        const next = JSON.stringify(latest)
         await gmSet(STORE_KEY, next)
 
-        // If another writer raced us, retry against the latest store.
         const verifyRaw = await gmGet(STORE_KEY)
         const verify = parseStore(verifyRaw)
-        const verified =
-          verify &&
-          verify.data &&
-          verify.data[storeKey] &&
-          verify.data[storeKey].meta &&
-          verify.data[storeKey].meta.coverImage === cover
-        if (!verified) continue
+        const vEntry =
+          verify && verify.data ? verify.data[latestKey] : null
+        if (
+          !vEntry ||
+          typeof vEntry !== 'object' ||
+          !vEntry.meta ||
+          vEntry.meta.coverImage !== cover
+        ) {
+          continue
+        }
 
-        storedCovers.set(storeKey, cover)
+        // Tags diverged after our write — cover may sit on a clobbered
+        // snapshot; retry so cover lands on the tags-keeping version.
+        if (JSON.stringify(vEntry.tags || []) !== tagsSnapshot) {
+          continue
+        }
+
+        storedCovers.set(latestKey, cover)
         storedCovers.set(key, cover)
         persistedForceKeys.add(key)
-        persistedForceKeys.add(storeKey)
-        if (typeof BroadcastChannel === 'function') {
-          try {
-            const channel = new BroadcastChannel('gm_value_change_channel')
-            channel.postMessage({
-              key: STORE_KEY,
-              oldValue: raw,
-              newValue: next,
-            })
-          } catch {
-            // ignore broadcast failures
-          }
-        }
+        persistedForceKeys.add(latestKey)
         return true
       }
       console.warn('[utags-ext-post-cover] persistCover gave up after retries', key)
