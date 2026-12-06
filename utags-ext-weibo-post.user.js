@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.2
+// @version              0.1.3
 // @description          Enable UTags on individual Weibo posts via the comment icon.
 // @description:zh-CN    通过评论图标为微博单条帖文启用 UTags 标签。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -246,8 +246,14 @@
     return match ? 'Weibo ' + match[1] : 'Weibo'
   }
 
+  const FEED_CARD_SELECTOR =
+    'article.woo-panel-main, [class*="Feed_wrap"], .card-wrap[action-type="feed_list_item"], .card.m-panel.card9, [class*="Detail_box"]'
+
   function markExcluded(el) {
-    if (el && el.dataset.utags_exclude === undefined) {
+    if (!el || el.querySelector(FEED_CARD_SELECTOR)) {
+      return
+    }
+    if (el.dataset.utags_exclude === undefined) {
       el.dataset.utags_exclude = ''
     }
   }
@@ -330,6 +336,11 @@
   }
 
   function excludeSidebars() {
+    for (const el of document.querySelectorAll('[data-utags_exclude]')) {
+      if (el.querySelector(FEED_CARD_SELECTOR)) {
+        delete el.dataset.utags_exclude
+      }
+    }
     for (const selector of SIDEBAR_SELECTORS) {
       for (const el of document.querySelectorAll(selector)) {
         markExcluded(el)
@@ -338,23 +349,20 @@
     excludeSiblingColumnsOfFeed()
   }
 
-  function findToolbar(card) {
+  function findToolbars(card) {
+    const result = []
     const bars = card.querySelectorAll(
       '[class*="toolbar_main"], [class*="toolbar_left"], [class*="toolbar_box"], .card-act, .m-auto-box'
     )
     for (const bar of bars) {
       if (!isInsideNested(bar, card)) {
-        return bar
+        result.push(bar)
       }
     }
-    return null
+    return result
   }
 
-  // Comment icon is always in the post action bar.
-  function findCommentTarget(card) {
-    const bar = findToolbar(card)
-    const scope = bar || card
-
+  function findCommentInScope(scope, card) {
     const icon = findFirstVisible(
       scope,
       card,
@@ -382,16 +390,27 @@
       return commentControlOf(legacy)
     }
 
-    if (bar) {
-      for (const item of bar.children) {
+    if (scope !== card) {
+      for (const item of scope.children) {
         const text = (item.textContent || '').replace(/\s+/g, ' ').trim()
         if (isCommentLabel(text.replace(/\s+/g, ''))) {
-          return item
+          return ensureValidTarget(item)
         }
       }
     }
 
     return null
+  }
+
+  // Comment icon is always in the post action bar.
+  function findCommentTarget(card) {
+    for (const bar of findToolbars(card)) {
+      const target = findCommentInScope(bar, card)
+      if (target) {
+        return target
+      }
+    }
+    return findCommentInScope(card, card)
   }
 
   function isCommentLabel(text) {
@@ -458,6 +477,58 @@
     return null
   }
 
+  function isInvalidAnchor(el) {
+    if (!el || el.tagName !== 'A') {
+      return false
+    }
+    const href = (el.getAttribute('href') || '').trim()
+    if (!href || href === '#') {
+      return true
+    }
+    return el.protocol !== 'http:' && el.protocol !== 'https:'
+  }
+
+  function ensureValidTarget(el) {
+    if (!isInvalidAnchor(el)) {
+      return el
+    }
+    const existing = el.querySelector(':scope > .' + LABEL_CLASS)
+    if (existing && (existing.textContent || '').trim()) {
+      return existing
+    }
+    if (existing) {
+      existing.remove()
+    }
+    for (const child of [...el.childNodes]) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = (child.textContent || '').replace(/\s+/g, '')
+        if (isCommentLabel(text)) {
+          const span = document.createElement('span')
+          span.className = LABEL_CLASS
+          el.replaceChild(span, child)
+          span.appendChild(child)
+          return span
+        }
+      } else if (
+        child.nodeType === Node.ELEMENT_NODE &&
+        child.tagName !== 'A' &&
+        !child.matches('.utags_ul, [class*="utags_ul"]')
+      ) {
+        const text = (child.textContent || '').replace(/\s+/g, '')
+        if (isCommentLabel(text)) {
+          return child
+        }
+      }
+    }
+    const nonAnchorChild = el.querySelector(
+      ':scope > :not(a):not(.utags_ul):not([class*="utags_ul"])'
+    )
+    if (nonAnchorChild) {
+      return nonAnchorChild
+    }
+    return el
+  }
+
   // Hang on the “评论” / count text so the tag sits at that text's right
   // edge — not the icon (covers 评) and not the toolbar column (too far).
   function commentControlOf(el) {
@@ -465,7 +536,10 @@
       ? el.parentElement.querySelector('.' + LABEL_CLASS)
       : null
     if (existing) {
-      return existing
+      if ((existing.textContent || '').trim()) {
+        return existing
+      }
+      existing.remove()
     }
     const label =
       findAdjacentCommentLabel(el) ||
@@ -473,9 +547,9 @@
       (el.parentElement && findAdjacentCommentLabel(el.parentElement)) ||
       (el.parentElement && wrapTextLabel(el.parentElement))
     if (label) {
-      return label
+      return ensureValidTarget(label)
     }
-    return el
+    return ensureValidTarget(el)
   }
 
   function findFirstVisible(scope, card, selector) {
@@ -516,7 +590,7 @@
         }
         let nestedInCard = false
         for (const other of seen) {
-          if (other.contains(el)) {
+          if (other.contains(el) || el.contains(other)) {
             nestedInCard = true
             break
           }
@@ -613,7 +687,7 @@
   main()
 
   let timer = 0
-  const observer = new MutationObserver(() => {
+  function scheduleMain() {
     if (timer) {
       return
     }
@@ -621,10 +695,18 @@
       timer = 0
       main()
     }, 300)
-  })
+  }
+
+  const observer = new MutationObserver(scheduleMain)
 
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
+    attributes: true,
+    attributeFilter: ['href'],
   })
+
+  window.addEventListener('scroll', scheduleMain, { passive: true })
+  window.addEventListener('popstate', scheduleMain)
+  window.addEventListener('hashchange', scheduleMain)
 })()

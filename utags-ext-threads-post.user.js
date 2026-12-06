@@ -4,9 +4,9 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.2
-// @description          Add UTags to individual Threads posts from the Repost button.
-// @description:zh-CN    通过 Threads 帖子的 Repost 按钮添加 UTags 标签。
+// @version              0.1.3
+// @description          Add UTags to individual Threads posts via the post permalink.
+// @description:zh-CN    通过 Threads 帖子的时间 permalink 添加 UTags 标签。
 // @author               hanzhsun
 // @license              MIT
 // @match                https://threads.com/*
@@ -18,6 +18,8 @@
 // ==/UserScript==
 //
 // Requires the UTags main script with support for data-utags_link and icon buttons.
+// Hang on the time permalink <a> (stable valid http(s) link) instead of the Repost
+// div[role=button], which Threads frequently remounts and can drop in-session tags.
 ;(() => {
   'use strict'
 
@@ -25,6 +27,8 @@
   const POST_CONTAINER_SELECTOR =
     'article, [role="article"], [data-pressable-container="true"]'
   const REPOST_LABEL_RE = /^(repost|unrepost|remove repost|转发|轉發)\b/i
+  const OLD_ACTION_MARKER_SELECTOR =
+    'button[data-utags_type="post"][data-utags_link], [role="button"][data-utags_type="post"][data-utags_link]'
 
   function getPostUrl(href) {
     try {
@@ -45,7 +49,10 @@
   }
 
   function labelOf(el) {
-    if (el.tagName === 'TITLE') return (el.textContent || '').trim()
+    // SVG <title> uses lowercase tagName in HTML documents.
+    if (el.tagName === 'TITLE' || el.tagName === 'title') {
+      return (el.textContent || '').trim()
+    }
     return (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim()
   }
 
@@ -70,21 +77,28 @@
       container && depth < 12;
       depth++, container = container.parentElement
     ) {
+      if (container.matches?.(POST_CONTAINER_SELECTOR) && findPermalink(container)) {
+        return container
+      }
       if (findRepostButton(container)) return container
     }
     return null
   }
 
-  function getPrimaryPostUrl(container) {
+  function findPermalink(container) {
     let fallback = null
     for (const link of container.querySelectorAll(POST_LINK_SELECTOR)) {
       if (isInsideNestedCard(link, container)) continue
-      const postUrl = getPostUrl(link.getAttribute('href') || '')
-      if (!postUrl) continue
-      if (link.querySelector('time') || link.closest('time')) return postUrl
-      if (!fallback) fallback = postUrl
+      if (!getPostUrl(link.getAttribute('href') || '')) continue
+      if (link.querySelector('time') || link.closest('time')) return link
+      if (!fallback) fallback = link
     }
     return fallback
+  }
+
+  function getPrimaryPostUrl(container) {
+    const permalink = findPermalink(container)
+    return permalink ? getPostUrl(permalink.getAttribute('href') || '') : null
   }
 
   function getPostTitle(container, postUrl) {
@@ -112,18 +126,22 @@
     return `Threads post ${postUrl.match(/\/post\/([^/]+)/)?.[1] || ''}`.trim()
   }
 
+  function clearDataset(el) {
+    delete el.dataset.utags_link
+    delete el.dataset.utags_title
+    delete el.dataset.utags_type
+  }
+
   function clearPostMarkers(container, keep) {
     for (const old of container.querySelectorAll(
-      '[data-utags_type="post"][data-utags_link]'
+      '[data-utags_type="post"][data-utags_link], ' + OLD_ACTION_MARKER_SELECTOR
     )) {
       if (old === keep || isInsideNestedCard(old, container)) continue
-      delete old.dataset.utags_link
-      delete old.dataset.utags_title
-      delete old.dataset.utags_type
+      clearDataset(old)
     }
   }
 
-  function setPostData(button, container, postUrl) {
+  function setPostData(target, container, postUrl) {
     const values = {
       utags_link: postUrl,
       utags_title: getPostTitle(container, postUrl),
@@ -131,15 +149,15 @@
     }
     for (const [name, value] of Object.entries(values)) {
       if (value) {
-        if (button.dataset[name] !== value) button.dataset[name] = value
+        if (target.dataset[name] !== value) target.dataset[name] = value
       } else {
-        delete button.dataset[name]
+        delete target.dataset[name]
       }
     }
   }
 
   function processPosts() {
-    const processedButtons = new Set()
+    const processedTargets = new Set()
     const processedContainers = new Set()
     for (const link of document.querySelectorAll(POST_LINK_SELECTOR)) {
       if (!getPostUrl(link.getAttribute('href') || '')) continue
@@ -148,13 +166,15 @@
       if (!container || processedContainers.has(container)) continue
       processedContainers.add(container)
 
-      const postUrl = getPrimaryPostUrl(container)
-      const repostButton = findRepostButton(container)
-      if (!postUrl || !repostButton || processedButtons.has(repostButton)) continue
+      const permalink = findPermalink(container)
+      const postUrl = permalink
+        ? getPostUrl(permalink.getAttribute('href') || '')
+        : getPrimaryPostUrl(container)
+      if (!permalink || !postUrl || processedTargets.has(permalink)) continue
 
-      clearPostMarkers(container, repostButton)
-      processedButtons.add(repostButton)
-      setPostData(repostButton, container, postUrl)
+      clearPostMarkers(container, permalink)
+      processedTargets.add(permalink)
+      setPostData(permalink, container, postUrl)
     }
   }
 
@@ -163,22 +183,18 @@
     const style = document.createElement('style')
     style.id = 'utags-threads-post-style'
     style.textContent = `
-:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]+.utags_ul_0,
-:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]+.utags_ul_1 {
-  object-position: 200% 50%;
-  --utags-notag-ul-disply: var(--utags-notag-ul-disply-5);
-  --utags-notag-ul-height: var(--utags-notag-ul-height-5);
-  --utags-notag-ul-position: var(--utags-notag-ul-position-5);
-  --utags-notag-ul-top: var(--utags-notag-ul-top-5);
-  --utags-notag-captain-tag-top: 0px;
-  --utags-notag-captain-tag-left: -34px;
-  --utags-captain-tag-background-color: var(--utags-captain-tag-background-color-overlap);
+:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_0,
+:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_1 {
+  object-position: 0% 200%;
+  display: inline-flex !important;
+  margin-left: 4px !important;
+  vertical-align: middle;
   z-index: 2;
 }
-:not(#a):not(#b):not(#c) article:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) [role="article"]:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) [data-pressable-container="true"]:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
-:not(#a):not(#b):not(#c) [data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_tag {
+:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) article:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) [role="article"]:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
+:not(#a):not(#b):not(#c) [data-pressable-container="true"]:hover a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag {
   opacity: 1;
   width: calc(var(--utags-captain-tag-size) + 8px) !important;
   height: calc(var(--utags-captain-tag-size) + 8px) !important;
@@ -189,21 +205,31 @@
     document.documentElement.append(style)
   }
 
-  injectStyle()
-  processPosts()
+  function main() {
+    injectStyle()
+    processPosts()
+  }
+
+  main()
 
   let timer = 0
-  const observer = new MutationObserver(() => {
+  function schedule() {
     if (timer) return
     timer = window.setTimeout(() => {
       timer = 0
-      processPosts()
+      main()
     }, 300)
-  })
+  }
+
+  const observer = new MutationObserver(schedule)
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
     attributeFilter: ['href'],
   })
+
+  window.addEventListener('scroll', schedule, { passive: true })
+  window.addEventListener('popstate', schedule)
+  window.addEventListener('hashchange', schedule)
 })()

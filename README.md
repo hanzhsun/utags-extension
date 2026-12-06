@@ -7,11 +7,11 @@
 | ---------------------------------------------------- | ---------- | -------------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行      |
 | `utags-ext-x-tweet.user.js`                          | `0.1.2`    | X 推文扩展                     |
-| `utags-ext-threads-post.user.js`                     | `0.1.2`    | Threads 帖文扩展               |
-| `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文扩展                |
-| `utags-ext-weibo-post.user.js`                       | `0.1.2`    | 微博帖文扩展（仅打标）                |
+| `utags-ext-threads-post.user.js`                     | `0.1.3`    | Threads 帖文                 |
+| `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
+| `utags-ext-weibo-post.user.js`                       | `0.1.3`    | 微博帖文（仅打标）                  |
 | `utags-ext-post-cover.user.js`                       | `0.3`      | 帖文封面（X / Threads / Tumblr） |
-| `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理旧微博封面（用完删除）           |
+| `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理微博封面                  |
 | `utags-ext-custom-rule-template.user.js`             | `0.1.0`    | 自定义规则模板（参考）                |
 
 
@@ -33,6 +33,8 @@
 
 ---
 
+
+
 ## 主脚本（`🏷️ UTags - Add usertags to links-0.34.2.1.user.js`）
 
 `0.34.2` 是未改动上游原版。
@@ -47,6 +49,8 @@
 
 ---
 
+
+
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。原版无上述放行，单独装扩展无效。
@@ -55,10 +59,14 @@
 
 - 曾写入 `data-utags_cover`（推文配图 / 视频封面 / 卡片图）；现封面由 `post-cover` 统一识别
 
+
+
 ### 0.1.1
 
 - 标签从浏览量按钮改挂到**转帖（retweet / unretweet）**按钮
 - 清理曾挂在浏览量上的旧标记
+
+
 
 ### 0.1
 
@@ -70,7 +78,19 @@
 
 ---
 
+
+
 ## Threads 扩展（`utags-ext-threads-post.user.js`）
+
+
+
+### 0.1.3
+
+- 标签改挂到时间 permalink `<a>`（稳定 http(s) 链接），不再挂在会频繁重绘的 Repost `div[role=button]`
+- 清理曾挂在 Repost / 操作按钮上的旧标记，避免同一帖重复出标
+- 修复 SVG `<title>` 大小写识别；SPA 滚动 / 前进后退时重新扫描
+
+
 
 ### 0.1.2
 
@@ -79,11 +99,15 @@
 - 标签向左偏移贴齐 Repost 图标
 - 封面由 `post-cover` 统一识别
 
+
+
 ### 0.1.1
 
 - 标签从 Save 按钮改挂到 **Repost** 按钮
 - 标签向左偏移贴齐 Repost 图标，避免压到右侧 Share
 - 清理曾挂在 Save 等旧目标上的标记
+
+
 
 ### 0.1
 
@@ -95,7 +119,11 @@
 
 ---
 
+
+
 ## Tumblr 扩展（`utags-ext-tumblr-post.user.js`）
+
+
 
 ### 0.1
 
@@ -107,11 +135,26 @@
 
 ---
 
+
+
 ## 微博扩展（`utags-ext-weibo-post.user.js`）
+
+
+
+### 0.1.3
+
+- 避免把含信息流卡片的父节点标成 `data-utags_exclude`（侧栏排除过宽时会误伤主栏）；已误标的会清掉
+- 评论目标若是无效锚点（`href` 空 / `#` / 非 http(s)），改挂到内部「评论」文案节点，避免 UTags `preValidate` 拒掉导致前端能见、书签不落盘
+- 同一卡片支持多段 toolbar；卡片嵌套去重改为双向包含判断
+- `href` 变化、滚动、前进/后退时重新扫描
+
+
 
 ### 0.1.2
 
 - 曾写入 `data-utags_cover`（帖文首图 / 转发图 / 视频封面）；现本扩展只打标，**不写封面**（微博封面见下方 post-cover 说明）
+
+
 
 ### 0.1
 
@@ -124,6 +167,8 @@
 - MutationObserver 适配时间线；注入悬停显示样式
 
 ---
+
+
 
 ## 封面扩展（`utags-ext-post-cover.user.js`）
 
@@ -141,15 +186,21 @@
 - webapp 双击重提对微博无效
 - **主脚本不用改。** 若库里已有旧微博 / `data:` / `sinaimg` 封面，临时安装 `utags-ext-purge-cover.user.js` 跑一次，清理完禁用或删除即可
 
+
+
 ### 0.3
 
 - 移除全部微博封面逻辑（API / DOM / `data:` 内联 / `@match` weibo）
 - 仅保留 X / Threads / Tumblr 的 HTTP(S) 封面
 - webapp 强制重提桥接保留（GM pending / result / `__utagsApplyCoverRefresh`）
 
+
+
 ### 0.2.1
 
 - （已废弃）曾尝试 `data:` 封面只写 webapp、不进 GM
+
+
 
 ### 0.2
 
@@ -158,9 +209,13 @@
 - 优先级：本条配图 / 视频封面 / 链接卡片图 → 发帖人头像
 - webapp 卡片双击强制重提（GM pending + URL 标记 + 即时回写）
 
+
+
 ### 0.1.1
 
 - `@match` 增加 Threads、Tumblr
+
+
 
 ### 0.1
 
@@ -168,7 +223,11 @@
 
 ---
 
+
+
 ## 清理脚本（`utags-ext-purge-cover.user.js`）
+
+
 
 ### 0.1.0
 
@@ -176,6 +235,8 @@
 - 跑完后请禁用或删除本脚本
 
 ---
+
+
 
 ## 许可
 
