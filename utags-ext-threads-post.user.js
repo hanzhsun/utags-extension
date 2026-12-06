@@ -182,13 +182,21 @@
     if (document.getElementById('utags-threads-post-style')) return
     const style = document.createElement('style')
     style.id = 'utags-threads-post-style'
+    // object-position 200% 50% = to the right of the target; 0% 200% = below.
     style.textContent = `
+:not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link] {
+  max-width: fit-content !important;
+}
 :not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_0,
 :not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]+.utags_ul_1 {
-  object-position: 0% 200%;
-  display: inline-flex !important;
-  margin-left: 4px !important;
-  vertical-align: middle;
+  object-position: 200% 50%;
+  --utags-notag-ul-disply: var(--utags-notag-ul-disply-5);
+  --utags-notag-ul-height: var(--utags-notag-ul-height-5);
+  --utags-notag-ul-position: var(--utags-notag-ul-position-5);
+  --utags-notag-ul-top: var(--utags-notag-ul-top-5);
+  --utags-notag-captain-tag-top: var(--utags-notag-captain-tag-top-5);
+  --utags-notag-captain-tag-left: var(--utags-notag-captain-tag-left-5);
+  --utags-captain-tag-background-color: var(--utags-captain-tag-background-color-overlap);
   z-index: 2;
 }
 :not(#a):not(#b):not(#c) a[href*="/post/"][data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_tag,
