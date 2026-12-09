@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.3.1
+// @version              0.3.2
 // @description          Detect post media (or author avatar) on X / Threads / Tumblr and write HTTP(S) cover URLs into the bookmark. Weibo covers are not supported.
 // @description:zh-CN    在 X / Threads / Tumblr 打标时识别帖文配图并写入 HTTP(S) 书签封面。不支持微博封面。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -831,7 +831,11 @@
   function findPostRoot(marked) {
     if (!marked) return null
     if (SITE === 'x') {
-      return marked.closest('article[data-testid="tweet"]')
+      // Legacy testid + new XDS plain article.
+      return (
+        marked.closest('article[data-testid="tweet"]') ||
+        marked.closest('article')
+      )
     }
     if (SITE === 'threads') {
       return marked.closest(THREADS_CARD)
@@ -866,7 +870,7 @@
   }
 
   function isInsideQuotedTweet(el, article) {
-    const nested = el.closest('article[data-testid="tweet"]')
+    const nested = el.closest('article')
     return Boolean(nested && nested !== article && article.contains(nested))
   }
 
@@ -922,26 +926,43 @@
       return largerTweetImage(url)
     }
 
-    // 3) Still / photo / card media.
+    // 3) Still / photo / card media (legacy testids + new XDS bare media).
     const mediaSelectors = [
       '[data-testid="tweetPhoto"] img',
       '[data-testid="card.layoutLarge.media"] img',
       '[data-testid="card.layoutSmall.media"] img',
       '[data-testid="card.wrapper"] img',
+      'img[src*="pbs.twimg.com/media/"]',
+      'img[src*="ton.twitter.com"]',
+      'img[alt="Image"]',
+      'img[alt="Embedded image"]',
     ]
     for (const selector of mediaSelectors) {
       for (const el of article.querySelectorAll(selector)) {
         if (isInsideQuotedTweet(el, article)) continue
         const url = largerTweetImage(absoluteHttpUrl(rawImageUrl(el)))
-        if (!url || isXJunkMediaUrl(url)) continue
+        if (!url || isXJunkMediaUrl(url) || /profile_images/i.test(url)) {
+          continue
+        }
         return url
       }
+    }
+
+    // Fallback: first large non-avatar image in the card.
+    for (const el of article.querySelectorAll('img')) {
+      if (isInsideQuotedTweet(el, article)) continue
+      const url = largerTweetImage(absoluteHttpUrl(rawImageUrl(el)))
+      if (!url || isXJunkMediaUrl(url) || /profile_images/i.test(url)) continue
+      if (isTinyImage(el, 64)) continue
+      return url
     }
 
     // 4) Author avatar.
     const avatarSelectors = [
       '[data-testid="Tweet-User-Avatar"] img',
       '[data-testid^="UserAvatar-Container"] img',
+      '[data-post-avatar="true"] img',
+      'img[alt^="@"][src*="profile_images"]',
       'a[href] img[src*="profile_images"]',
     ]
     for (const selector of avatarSelectors) {
@@ -1124,9 +1145,28 @@
 
   function findForcePageRoot() {
     if (SITE === 'x') {
-      const articles = document.querySelectorAll('article[data-testid="tweet"]')
+      const legacy = document.querySelectorAll('article[data-testid="tweet"]')
+      const articles =
+        legacy.length > 0
+          ? legacy
+          : [...document.querySelectorAll('article')].filter((article) => {
+              const parent = article.parentElement
+              return Boolean(parent && !parent.closest('article'))
+            })
       if (!FORCE_PAGE_KEY) return articles[0] || null
       for (const article of articles) {
+        const wrap = article.closest('[data-href*="/status/"]')
+        if (wrap) {
+          try {
+            const href = new URL(
+              wrap.getAttribute('data-href') || '',
+              location.href
+            ).href
+            if (keysLooselyMatch(href, FORCE_PAGE_KEY)) return article
+          } catch {
+            // ignore
+          }
+        }
         for (const link of article.querySelectorAll('a[href*="/status/"]')) {
           try {
             const href = new URL(link.getAttribute('href') || '', location.href)

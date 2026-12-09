@@ -6,11 +6,11 @@
 | 文件                                                   | 当前版本       | 说明                         |
 | ---------------------------------------------------- | ---------- | -------------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行      |
-| `utags-ext-x-tweet.user.js`                          | `0.1.2`    | X 推文扩展                     |
+| `utags-ext-x-tweet.user.js`                          | `0.1.3`    | X 推文扩展                     |
 | `utags-ext-threads-post.user.js`                     | `0.1.4`    | Threads 帖文                 |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
 | `utags-ext-weibo-post.user.js`                       | `0.1.3`    | 微博帖文（仅打标）                  |
-| `utags-ext-post-cover.user.js`                       | `0.3.1`    | 帖文封面（X / Threads / Tumblr） |
+| `utags-ext-post-cover.user.js`                       | `0.3.2`    | 帖文封面（X / Threads / Tumblr） |
 | `utags-ext-bookmark-guard.user.js`                   | `0.1`      | 书签防抹（同步硬删 / 过期覆盖）          |
 | `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理微博封面                  |
 | `utags-ext-custom-rule-template.user.js`             | `0.1.0`    | 自定义规则模板（参考）                |
@@ -58,6 +58,13 @@
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。原版无上述放行，单独装扩展无效。
+
+### 0.1.3
+
+- 兼容 X 新版网页（XDS）：帖子不再有 `data-testid`，改认普通 `article` + `[data-engagement-action="retweet"]`
+- 推文 key 优先从时间线卡片的 `data-href` / 隐藏 status 链接解析；详情页焦点帖无 wrapper 时回退到当前 URL
+- 正文改认 `div[dir="auto"].whitespace-pre-wrap`；旧版 `testid` 仍保留兜底
+- `post-cover` 同步到 `0.3.2`，封面识别不再依赖旧 `testid`
 
 ### 0.1.2
 
@@ -160,6 +167,11 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 微博书签可正常打标；卡片封面位回退为网站图标
 - webapp 双击重提对微博无效
 - **主脚本不用改。** 若库里已有旧微博 / `data:` / `sinaimg` 封面，临时安装 `utags-ext-purge-cover.user.js` 跑一次，清理完禁用或删除即可
+
+### 0.3.2
+
+- 兼容 X 新版网页：帖文根节点 / 引用帖 / 强制重提不再只认 `article[data-testid="tweet"]`
+- 封面回退到普通 `img` / `video`，头像认 `[data-post-avatar]` 与 `profile_images`
 
 ### 0.3.1
 
