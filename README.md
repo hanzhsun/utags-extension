@@ -64,6 +64,9 @@
 - 兼容 X 新版网页（XDS）：帖子不再有 `data-testid`，改认普通 `article` + `[data-engagement-action="retweet"]`
 - 推文 key 优先从时间线卡片的 `data-href` / 隐藏 status 链接解析；详情页焦点帖无 wrapper 时回退到当前 URL
 - 正文改认 `div[dir="auto"].whitespace-pre-wrap`；旧版 `testid` 仍保留兜底
+- 标签更靠近 Repost（挂点按内容收缩，位置微调）；iPad 放大可点区域、提高 z-index
+- 输入标签时暂停 DOM 扫描，减轻 iPad 输入卡顿
+- 清理冗余选择器与 observer 状态
 - `post-cover` 同步到 `0.3.2`，封面识别不再依赖旧 `testid`
 
 ### 0.1.2
@@ -172,6 +175,7 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 - 兼容 X 新版网页：帖文根节点 / 引用帖 / 强制重提不再只认 `article[data-testid="tweet"]`
 - 封面回退到普通 `img` / `video`，头像认 `[data-post-avatar]` 与 `profile_images`
+- 标签输入框打开时暂停封面扫描，减轻 iPad 输入卡顿
 
 ### 0.3.1
 

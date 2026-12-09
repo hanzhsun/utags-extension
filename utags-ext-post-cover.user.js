@@ -1300,12 +1300,37 @@
   }
 
   let scheduled = false
+  let promptPoll = 0
+
+  function isTagPromptOpen() {
+    return Boolean(document.querySelector('.utags_prompt'))
+  }
+
+  function pauseWhilePromptOpen() {
+    if (promptPoll) return
+    promptPoll = window.setInterval(() => {
+      if (isTagPromptOpen()) return
+      window.clearInterval(promptPoll)
+      promptPoll = 0
+      schedule()
+    }, 400)
+  }
+
   function schedule() {
+    if (SITE === 'webapp') return
+    // Don't compete with the tag input for the main thread (esp. iPad).
+    if (isTagPromptOpen()) {
+      pauseWhilePromptOpen()
+      return
+    }
     if (scheduled) return
     scheduled = true
     queueMicrotask(() => {
       scheduled = false
-      if (SITE === 'webapp') return
+      if (SITE === 'webapp' || isTagPromptOpen()) {
+        if (isTagPromptOpen()) pauseWhilePromptOpen()
+        return
+      }
       for (const captain of document.querySelectorAll(CAPTAIN_SELECTOR)) {
         syncCaptain(captain)
       }
