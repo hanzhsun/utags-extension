@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.3
+// @version              0.1.4
 // @description          Enable UTags on individual X (Twitter) tweets via the repost button.
 // @description:zh-CN    通过转帖按钮为 X (Twitter) 单条推文启用 UTags 标签。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -29,12 +29,6 @@
 
   const STATUS_PATH_RE = /^\/([A-Za-z0-9_]+)\/status\/(\d+)/
   const PRE = ':not(#a):not(#b):not(#c) '
-  const POST_ULS = [
-    '[data-utags_type="post"][data-utags_link]+.utags_ul',
-    '#utags_absolute_ul_container .utags_ul:has([data-utags_key*="/status/"])',
-  ]
-  const postSel = (suffix = '') =>
-    POST_ULS.map((s) => PRE + s + suffix).join(',\n')
 
   function injectStyle() {
     if (document.getElementById('utags-ext-x-tweet-style')) return
@@ -47,7 +41,8 @@ ${PRE}[data-utags_type="post"][data-utags_link] {
   position: relative;
   z-index: 2;
 }
-${postSel()} {
+${PRE}[data-utags_type="post"][data-utags_link]+.utags_ul_0,
+${PRE}[data-utags_type="post"][data-utags_link]+.utags_ul_1 {
   object-position: 200% 50%;
   --utags-notag-ul-disply: var(--utags-notag-ul-disply-5);
   --utags-notag-ul-height: var(--utags-notag-ul-height-5);
@@ -58,8 +53,6 @@ ${postSel()} {
   --utags-captain-tag-background-color: var(--utags-captain-tag-background-color-overlap);
   transform: translate(-8px, -4px);
   z-index: 30 !important;
-  pointer-events: auto !important;
-  touch-action: manipulation;
 }
 ${PRE}article[data-testid="tweet"]:hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
 ${PRE}article:has([data-engagement-action="retweet"]):hover [data-utags_type="post"][data-utags_link]+.utags_ul .utags_captain_tag,
@@ -70,26 +63,6 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
   padding: 5px 4px 4px 5px !important;
   transition: all 0s .1s !important;
   z-index: 30 !important;
-}
-@media (hover: none), (pointer: coarse) {
-  ${PRE}#utags_absolute_ul_container {
-    z-index: 10000 !important;
-  }
-  ${postSel(' :is(.utags_captain_tag, .utags_captain_tag2)')} {
-    opacity: 100% !important;
-    width: 44px !important;
-    height: 44px !important;
-    padding: 10px !important;
-    box-sizing: border-box !important;
-    transition: none !important;
-    z-index: 31 !important;
-  }
-  ${postSel(' .utags_text_tag')} {
-    min-height: 32px !important;
-    padding: 6px 8px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-  }
 }
 `
     document.documentElement.append(style)
@@ -163,29 +136,87 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
     return null
   }
 
+  function normalizeTitle(text) {
+    const title = String(text || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!title) return ''
+    return title.length > 120 ? title.slice(0, 117) + '...' : title
+  }
+
+  function isFallbackTitle(title) {
+    return !title || title === 'Tweet' || /^Tweet \d+$/.test(title)
+  }
+
+  function titleFromStatusPage(key) {
+    if (!key || !location.pathname.includes('/status/')) return ''
+    if (getCanonicalTweetUrl(location.pathname) !== key) return ''
+    // `user on X: "tweet text" / X`
+    const match = document.title.match(/\son X:\s*"([\s\S]+)"\s*\/\s*X\s*$/i)
+    return match ? normalizeTitle(match[1]) : ''
+  }
+
   function getTweetTitle(article, key) {
-    for (const selector of [
+    const selectors = [
       '[data-testid="tweetText"]',
       'div[dir="auto"].whitespace-pre-wrap',
-    ]) {
+      'div[lang].whitespace-pre-wrap',
+      'div.whitespace-pre-wrap.letterforms-chirp',
+      'div[dir="auto"][lang]',
+    ]
+    let best = ''
+    for (const selector of selectors) {
       for (const node of article.querySelectorAll(selector)) {
         if (isInsideNestedArticle(node, article)) continue
-        const title = (node.textContent || '').trim()
-        if (title) {
-          return title.length > 120 ? title.slice(0, 117) + '...' : title
-        }
+        // Skip header/name chips mistaken for body text.
+        if (node.closest('[data-post-avatar], .x-middot-group')) continue
+        const title = normalizeTitle(node.textContent || '')
+        if (title && title.length > best.length) best = title
       }
+      if (best) return best
     }
+
+    const fromPage = titleFromStatusPage(key)
+    if (fromPage) return fromPage
+
     const match = key.match(/\/status\/(\d+)/)
     return match ? 'Tweet ' + match[1] : 'Tweet'
+  }
+
+  function clearDataset(el) {
+    delete el.dataset.utags_link
+    delete el.dataset.utags_title
+    delete el.dataset.utags_type
   }
 
   function clearStaleMarkers(article, keep) {
     for (const old of article.querySelectorAll('[data-utags_link]')) {
       if (old === keep) continue
-      delete old.dataset.utags_link
-      delete old.dataset.utags_title
-      delete old.dataset.utags_type
+      clearDataset(old)
+    }
+  }
+
+  function setPostData(button, key, title) {
+    const prevTitle = button.dataset.utags_title || ''
+    const prevKey = button.dataset.utags_link || ''
+    // Body text often mounts after the engagement bar. If we first wrote the
+    // "Tweet {id}" fallback, UTags may have already cached that into
+    // data-utags_meta. Force a rematch so saveBookmark gets the real title.
+    const shouldRematch =
+      prevKey === key &&
+      isFallbackTitle(prevTitle) &&
+      !isFallbackTitle(title)
+
+    if (shouldRematch) {
+      clearDataset(button)
+    }
+
+    if (button.dataset.utags_link !== key) button.dataset.utags_link = key
+    if (button.dataset.utags_title !== title) {
+      button.dataset.utags_title = title
+    }
+    if (button.dataset.utags_type !== 'post') {
+      button.dataset.utags_type = 'post'
     }
   }
 
@@ -198,63 +229,23 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
       clearStaleMarkers(article, repostButton)
       if (!repostButton) continue
 
-      const title = getTweetTitle(article, key)
-      if (repostButton.dataset.utags_link !== key) {
-        repostButton.dataset.utags_link = key
-      }
-      if (repostButton.dataset.utags_title !== title) {
-        repostButton.dataset.utags_title = title
-      }
-      if (repostButton.dataset.utags_type !== 'post') {
-        repostButton.dataset.utags_type = 'post'
-      }
+      setPostData(repostButton, key, getTweetTitle(article, key))
     }
-  }
-
-  function isTagPromptOpen() {
-    return Boolean(document.querySelector('.utags_prompt'))
   }
 
   injectStyle()
   processTweets()
 
   let timer = 0
-  let promptPoll = 0
   const observer = new MutationObserver(() => {
-    if (isTagPromptOpen()) {
-      pauseWhilePromptOpen()
-      return
-    }
     if (timer) return
     timer = window.setTimeout(() => {
       timer = 0
-      if (!isTagPromptOpen()) processTweets()
+      processTweets()
     }, 500)
   })
-
-  function startObserving() {
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-    })
-  }
-
-  // Pause scanning while the tag prompt is open (iPad keyboard / timeline churn).
-  function pauseWhilePromptOpen() {
-    if (timer) {
-      window.clearTimeout(timer)
-      timer = 0
-    }
-    observer.disconnect()
-    if (promptPoll) return
-    promptPoll = window.setInterval(() => {
-      if (isTagPromptOpen()) return
-      window.clearInterval(promptPoll)
-      promptPoll = 0
-      startObserving()
-      processTweets()
-    }, 400)
-  }
-
-  startObserving()
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  })
 })()

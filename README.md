@@ -6,7 +6,7 @@
 | 文件                                                   | 当前版本       | 说明                         |
 | ---------------------------------------------------- | ---------- | -------------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行      |
-| `utags-ext-x-tweet.user.js`                          | `0.1.3`    | X 推文扩展                     |
+| `utags-ext-x-tweet.user.js`                          | `0.1.4`    | X 推文扩展                     |
 | `utags-ext-threads-post.user.js`                     | `0.1.4`    | Threads 帖文                 |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
 | `utags-ext-weibo-post.user.js`                       | `0.1.3`    | 微博帖文（仅打标）                  |
@@ -41,6 +41,8 @@
 
 ---
 
+
+
 ## 主脚本（`🏷️ UTags - Add usertags to links-0.34.2.1.user.js`）
 
 `0.34.2` 是未改动上游原版。
@@ -55,28 +57,39 @@
 
 ---
 
+
+
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。原版无上述放行，单独装扩展无效。
+
+### 0.1.4
+
+- 修复书签标题变成 `Tweet {id}`：新版 X 正文常晚于 Repost 栏出现，先前把兜底标题写进了 UTags `meta`；正文到位后强制 rematch，把真实推文写入 `data-utags_title`
+- 正文选择器补强：`div[lang].whitespace-pre-wrap` / `letterforms-chirp` 等；详情页可从 `document.title` 回退
 
 ### 0.1.3
 
 - 兼容 X 新版网页（XDS）：帖子不再有 `data-testid`，改认普通 `article` + `[data-engagement-action="retweet"]`
 - 推文 key 优先从时间线卡片的 `data-href` / 隐藏 status 链接解析；详情页焦点帖无 wrapper 时回退到当前 URL
 - 正文改认 `div[dir="auto"].whitespace-pre-wrap`；旧版 `testid` 仍保留兜底
-- 标签更靠近 Repost（挂点按内容收缩，位置微调）；iPad 放大可点区域、提高 z-index
-- 输入标签时暂停 DOM 扫描，减轻 iPad 输入卡顿
-- 清理冗余选择器与 observer 状态
-- `post-cover` 同步到 `0.3.2`，封面识别不再依赖旧 `testid`
+- 标签更靠近 Repost（挂点按内容收缩，位置微调）
+- `post-cover` 封面识别不再依赖旧 `testid`
+
+
 
 ### 0.1.2
 
 - 曾写入 `data-utags_cover`（推文配图 / 视频封面 / 卡片图）；现封面由 `post-cover` 统一识别
 
+
+
 ### 0.1.1
 
 - 标签从浏览量按钮改挂到**转帖（retweet / unretweet）**按钮
 - 清理曾挂在浏览量上的旧标记
+
+
 
 ### 0.1
 
@@ -88,6 +101,8 @@
 
 ---
 
+
+
 ## Threads 扩展（`utags-ext-threads-post.user.js`）
 
 utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
@@ -97,10 +112,14 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 挂点固定为 **Repost**（与 X 同策略）；清理曾挂在时间 permalink / 旧操作按钮上的标记
 - 去掉改挂时间、轻推重挂等试验逻辑
 
+
+
 ### 0.1.3（已弃用）
 
--  改挂时间 permalink、指望「时间节点不重绘就能保住标」——只谈 DOM，解释不了 utags.link 列表被硬抹
--  `data-utags_link` 重挂同样无效。书签消失应使用 `bookmark-guard`
+- 改挂时间 permalink、指望「时间节点不重绘就能保住标」——只谈 DOM，解释不了 utags.link 列表被硬抹
+- `data-utags_link` 重挂同样无效。书签消失应使用 `bookmark-guard`
+
+
 
 ### 0.1.2
 
@@ -108,9 +127,13 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 用户名统一小写；按卡片取主 permalink，忽略引用帖
 - 标签向左偏移贴齐 Repost；封面由 `post-cover` 统一识别
 
+
+
 ### 0.1.1
 
 - 标签从 Save 改挂到 Repost；清理旧标记
+
+
 
 ### 0.1
 
@@ -118,7 +141,11 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 ---
 
+
+
 ## Tumblr 扩展（`utags-ext-tumblr-post.user.js`）
+
+
 
 ### 0.1
 
@@ -130,7 +157,11 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 ---
 
+
+
 ## 微博扩展（`utags-ext-weibo-post.user.js`）
+
+
 
 ### 0.1.3
 
@@ -139,9 +170,13 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 同一卡片支持多段 toolbar；卡片嵌套去重改为双向包含判断
 - `href` 变化、滚动、前进/后退时重新扫描
 
+
+
 ### 0.1.2
 
 - 曾写入 `data-utags_cover`（帖文首图 / 转发图 / 视频封面）；现本扩展只打标，**不写封面**（微博封面见下方 post-cover 说明）
+
+
 
 ### 0.1
 
@@ -154,6 +189,8 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - MutationObserver 适配时间线；注入悬停显示样式
 
 ---
+
+
 
 ## 封面扩展（`utags-ext-post-cover.user.js`）
 
@@ -171,16 +208,21 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - webapp 双击重提对微博无效
 - **主脚本不用改。** 若库里已有旧微博 / `data:` / `sinaimg` 封面，临时安装 `utags-ext-purge-cover.user.js` 跑一次，清理完禁用或删除即可
 
+
+
 ### 0.3.2
 
 - 兼容 X 新版网页：帖文根节点 / 引用帖 / 强制重提不再只认 `article[data-testid="tweet"]`
 - 封面回退到普通 `img` / `video`，头像认 `[data-post-avatar]` 与 `profile_images`
-- 标签输入框打开时暂停封面扫描，减轻 iPad 输入卡顿
+
+
 
 ### 0.3.1
 
 - `persistCover` 写入前再读、只合并封面；冲突重试；**不再** BroadcastChannel 整库快照（避免封面写入冲掉刚保存的 tags）
 - webapp 封面回写同样先再读再写
+
+
 
 ### 0.3
 
@@ -188,9 +230,13 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 仅保留 X / Threads / Tumblr 的 HTTP(S) 封面
 - webapp 强制重提桥接保留（GM pending / result / `__utagsApplyCoverRefresh`）
 
+
+
 ### 0.2.1
 
 - （已废弃）曾尝试 `data:` 封面只写 webapp、不进 GM
+
+
 
 ### 0.2
 
@@ -199,15 +245,21 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 优先级：本条配图 / 视频封面 / 链接卡片图 → 发帖人头像
 - webapp 卡片双击强制重提（GM pending + URL 标记 + 即时回写）
 
+
+
 ### 0.1.1
 
 - `@match` 增加 Threads、Tumblr
+
+
 
 ### 0.1
 
 - 读取链接上的 `data-utags_cover` 并写入书签封面（旧流程，已被 `0.2+` 取代）
 
 ---
+
+
 
 ## 书签防抹（`utags-ext-bookmark-guard.user.js`）
 
@@ -222,7 +274,11 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 ---
 
+
+
 ## 清理脚本（`utags-ext-purge-cover.user.js`）
+
+
 
 ### 0.1.0
 
@@ -230,6 +286,8 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 - 跑完后请禁用或删除本脚本
 
 ---
+
+
 
 ## 许可
 
