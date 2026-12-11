@@ -9,7 +9,7 @@
 | `utags-ext-x-tweet.user.js`                          | `0.1.4`    | X 推文扩展                     |
 | `utags-ext-threads-post.user.js`                     | `0.1.4`    | Threads 帖文                 |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
-| `utags-ext-weibo-post.user.js`                       | `0.1.3`    | 微博帖文（仅打标）                  |
+| `utags-ext-weibo-post.user.js`                       | `0.1.4`    | 微博帖文（仅打标）                  |
 | `utags-ext-post-cover.user.js`                       | `0.3.2`    | 帖文封面（X / Threads / Tumblr） |
 | `utags-ext-bookmark-guard.user.js`                   | `0.1`      | 书签防抹（同步硬删 / 过期覆盖）          |
 | `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理微博封面                  |
@@ -160,6 +160,12 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 
 ## 微博扩展（`utags-ext-weibo-post.user.js`）
+
+
+
+### 0.1.4
+
+- 监听 GM `extension.utags.urlmap`：存储变化后短延迟轻推已标记帖的 `data-utags_link`（删掉再写回），逼主脚本重匹配，缓解加标后偶发当下不显示、刷新才出现（不改挂点 / 主脚本）
 
 
 

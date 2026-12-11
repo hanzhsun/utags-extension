@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.3
+// @version              0.1.4
 // @description          Enable UTags on individual Weibo posts via the comment icon.
 // @description:zh-CN    通过评论图标为微博单条帖文启用 UTags 标签。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -15,6 +15,8 @@
 // @match                https://s.weibo.com/*
 // @match                https://m.weibo.cn/*
 // @match                https://weibo.cn/*
+// @grant                GM.addValueChangeListener
+// @grant                GM_addValueChangeListener
 // @noframes
 // @run-at               document-idle
 // ==/UserScript==
@@ -23,8 +25,15 @@
 // 1) skips site validate when data-utags_link is set
 // 2) allows icon/svg targets when data-utags_link + data-utags_title are set
 //
+// After save, UTags re-displays via storage → lastScannerResult. On busy Weibo
+// feeds that can miss a beat (empty ul until refresh). Nudge rematch on urlmap
+// changes without changing hang targets or the main script.
+//
 ;(() => {
   'use strict'
+
+  const STORE_KEY = 'extension.utags.urlmap'
+  const NUDGE_DELAY_MS = 400
 
   const NESTED_POST_SELECTOR =
     '[class*="Feed_retweet"], .retweet, [class*="Comment_"], .card-comment, [class*="commentlist"], [class*="RepostComment"]'
@@ -709,4 +718,89 @@
   window.addEventListener('scroll', scheduleMain, { passive: true })
   window.addEventListener('popstate', scheduleMain)
   window.addEventListener('hashchange', scheduleMain)
+
+  function gmAddValueChangeListener(key, callback) {
+    if (
+      typeof GM !== 'undefined' &&
+      typeof GM.addValueChangeListener === 'function'
+    ) {
+      return GM.addValueChangeListener(key, callback)
+    }
+    if (typeof GM_addValueChangeListener === 'function') {
+      return GM_addValueChangeListener(key, callback)
+    }
+    return null
+  }
+
+  // Force UTags to rematch marked posts after storage settles.
+  function nudgeMarkedPosts() {
+    if (document.hidden) {
+      return
+    }
+    const marked = [
+      ...document.querySelectorAll(
+        '[data-utags_type="post"][data-utags_link]'
+      ),
+    ]
+    if (marked.length === 0) {
+      return
+    }
+
+    const snapshot = []
+    for (const el of marked) {
+      if (!el.isConnected) {
+        continue
+      }
+      const link = el.dataset.utags_link
+      if (!link) {
+        continue
+      }
+      snapshot.push({
+        el,
+        link,
+        title: el.dataset.utags_title || '',
+        type: el.dataset.utags_type || 'post',
+      })
+      delete el.dataset.utags_link
+      delete el.dataset.utags_title
+      delete el.dataset.utags_type
+    }
+
+    requestAnimationFrame(() => {
+      for (const item of snapshot) {
+        if (!item.el.isConnected) {
+          continue
+        }
+        item.el.dataset.utags_link = item.link
+        if (item.title) {
+          item.el.dataset.utags_title = item.title
+        }
+        item.el.dataset.utags_type = item.type
+      }
+    })
+  }
+
+  let nudgeTimer = 0
+  function scheduleNudge() {
+    if (document.hidden) {
+      return
+    }
+    if (nudgeTimer) {
+      window.clearTimeout(nudgeTimer)
+    }
+    nudgeTimer = window.setTimeout(() => {
+      nudgeTimer = 0
+      nudgeMarkedPosts()
+    }, NUDGE_DELAY_MS)
+  }
+
+  gmAddValueChangeListener(STORE_KEY, () => {
+    scheduleNudge()
+  })
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      scheduleNudge()
+    }
+  })
 })()
