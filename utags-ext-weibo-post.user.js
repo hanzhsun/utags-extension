@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.4
+// @version              0.1.5
 // @description          Enable UTags on individual Weibo posts via the comment icon.
 // @description:zh-CN    通过评论图标为微博单条帖文启用 UTags 标签。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -15,8 +15,6 @@
 // @match                https://s.weibo.com/*
 // @match                https://m.weibo.cn/*
 // @match                https://weibo.cn/*
-// @grant                GM.addValueChangeListener
-// @grant                GM_addValueChangeListener
 // @noframes
 // @run-at               document-idle
 // ==/UserScript==
@@ -25,14 +23,13 @@
 // 1) skips site validate when data-utags_link is set
 // 2) allows icon/svg targets when data-utags_link + data-utags_title are set
 //
-// After save, UTags re-displays via storage → lastScannerResult. On busy Weibo
-// feeds that can miss a beat (empty ul until refresh). Nudge rematch on urlmap
-// changes without changing hang targets or the main script.
+// After save, UTags may miss re-display on busy Weibo feeds. Do NOT listen to
+// GM urlmap (0.1.4 did; that raced sync). Instead, after .utags_prompt closes,
+// nudge only the post key that was just tagged.
 //
 ;(() => {
   'use strict'
 
-  const STORE_KEY = 'extension.utags.urlmap'
   const NUDGE_DELAY_MS = 400
 
   const NESTED_POST_SELECTOR =
@@ -719,45 +716,53 @@
   window.addEventListener('popstate', scheduleMain)
   window.addEventListener('hashchange', scheduleMain)
 
-  function gmAddValueChangeListener(key, callback) {
-    if (
-      typeof GM !== 'undefined' &&
-      typeof GM.addValueChangeListener === 'function'
-    ) {
-      return GM.addValueChangeListener(key, callback)
+  let pendingPromptKey = ''
+  let promptOpen = false
+  let nudgeTimer = 0
+
+  function capturePromptKey(hint) {
+    if (hint) {
+      pendingPromptKey = hint
+      return pendingPromptKey
     }
-    if (typeof GM_addValueChangeListener === 'function') {
-      return GM_addValueChangeListener(key, callback)
+    const activeUl = document.querySelector(
+      '.utags_ul.utags_ul_active[data-utags_key]'
+    )
+    if (activeUl && activeUl.dataset.utags_key) {
+      pendingPromptKey = activeUl.dataset.utags_key
+      return pendingPromptKey
     }
-    return null
+    const focused = document.activeElement
+    const fromFocus = focused && focused.closest
+      ? focused.closest('[data-utags_key]')
+      : null
+    if (fromFocus && fromFocus.dataset.utags_key) {
+      pendingPromptKey = fromFocus.dataset.utags_key
+      return pendingPromptKey
+    }
+    const captain = document.querySelector(
+      '.utags_captain_tag[data-utags_key], .utags_captain_tag2[data-utags_key]'
+    )
+    if (captain && captain.dataset.utags_key) {
+      pendingPromptKey = captain.dataset.utags_key
+    }
+    return pendingPromptKey
   }
 
-  // Force UTags to rematch marked posts after storage settles.
-  function nudgeMarkedPosts() {
-    if (document.hidden) {
+  function nudgePostByKey(key) {
+    if (!key || document.hidden) {
       return
     }
-    const marked = [
-      ...document.querySelectorAll(
-        '[data-utags_type="post"][data-utags_link]'
-      ),
-    ]
-    if (marked.length === 0) {
-      return
-    }
-
-    const snapshot = []
-    for (const el of marked) {
-      if (!el.isConnected) {
+    const targets = []
+    for (const el of document.querySelectorAll(
+      '[data-utags_type="post"][data-utags_link]'
+    )) {
+      if (!el.isConnected || el.dataset.utags_link !== key) {
         continue
       }
-      const link = el.dataset.utags_link
-      if (!link) {
-        continue
-      }
-      snapshot.push({
+      targets.push({
         el,
-        link,
+        link: el.dataset.utags_link,
         title: el.dataset.utags_title || '',
         type: el.dataset.utags_type || 'post',
       })
@@ -765,9 +770,11 @@
       delete el.dataset.utags_title
       delete el.dataset.utags_type
     }
-
+    if (targets.length === 0) {
+      return
+    }
     requestAnimationFrame(() => {
-      for (const item of snapshot) {
+      for (const item of targets) {
         if (!item.el.isConnected) {
           continue
         }
@@ -780,9 +787,9 @@
     })
   }
 
-  let nudgeTimer = 0
-  function scheduleNudge() {
-    if (document.hidden) {
+  function scheduleNudgeForPendingKey() {
+    const key = pendingPromptKey
+    if (!key) {
       return
     }
     if (nudgeTimer) {
@@ -790,17 +797,67 @@
     }
     nudgeTimer = window.setTimeout(() => {
       nudgeTimer = 0
-      nudgeMarkedPosts()
+      nudgePostByKey(key)
+      pendingPromptKey = ''
     }, NUDGE_DELAY_MS)
   }
 
-  gmAddValueChangeListener(STORE_KEY, () => {
-    scheduleNudge()
-  })
+  document.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target
+      if (!target || !target.closest) {
+        return
+      }
+      const captain = target.closest(
+        '.utags_captain_tag, .utags_captain_tag2'
+      )
+      if (captain && captain.dataset.utags_key) {
+        pendingPromptKey = captain.dataset.utags_key
+      }
+    },
+    true
+  )
 
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      scheduleNudge()
+  const promptObserver = new MutationObserver((mutations) => {
+    let sawPromptAdd = false
+    let sawPromptRemove = false
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (!(node instanceof HTMLElement)) {
+          continue
+        }
+        if (
+          node.matches?.('.utags_prompt') ||
+          node.querySelector?.('.utags_prompt')
+        ) {
+          sawPromptAdd = true
+        }
+      }
+      for (const node of mutation.removedNodes) {
+        if (!(node instanceof HTMLElement)) {
+          continue
+        }
+        if (
+          node.matches?.('.utags_prompt') ||
+          node.querySelector?.('.utags_prompt')
+        ) {
+          sawPromptRemove = true
+        }
+      }
     }
+    if (sawPromptAdd) {
+      promptOpen = true
+      capturePromptKey(pendingPromptKey)
+      return
+    }
+    if (sawPromptRemove || (promptOpen && !document.querySelector('.utags_prompt'))) {
+      promptOpen = false
+      scheduleNudgeForPendingKey()
+    }
+  })
+  promptObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
   })
 })()

@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1.4
+// @version              0.1.5
 // @description          Enable UTags on individual X (Twitter) tweets via the repost button.
 // @description:zh-CN    通过转帖按钮为 X (Twitter) 单条推文启用 UTags 标签。
 // @icon                 data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23ff6361' class='bi bi-tags-fill' viewBox='0 0 16 16'%3E %3Cpath d='M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E %3Cpath d='M1.293 7.793A1 1 0 0 1 1 7.086V2a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l.043-.043-7.457-7.457z'/%3E %3C/svg%3E
@@ -12,6 +12,10 @@
 // @license              MIT
 // @match                https://x.com/*
 // @match                https://twitter.com/*
+// @grant                GM.getValue
+// @grant                GM.setValue
+// @grant                GM_getValue
+// @grant                GM_setValue
 // @noframes
 // @run-at               document-idle
 // ==/UserScript==
@@ -27,8 +31,11 @@
 ;(() => {
   'use strict'
 
+  const STORE_KEY = 'extension.utags.urlmap'
   const STATUS_PATH_RE = /^\/([A-Za-z0-9_]+)\/status\/(\d+)/
   const PRE = ':not(#a):not(#b):not(#c) '
+  const TITLE_SKIP_CLOSEST =
+    '[data-testid="User-Name"], [data-testid="UserAvatar-Container-unknown"], [data-post-avatar], .x-middot-group, [role="group"], [data-engagement-action], time'
 
   function injectStyle() {
     if (document.getElementById('utags-ext-x-tweet-style')) return
@@ -156,6 +163,24 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
     return match ? normalizeTitle(match[1]) : ''
   }
 
+  function looksLikeHandleOrMeta(text) {
+    if (!text) return true
+    if (text.length < 2) return true
+    if (/^@\w+$/i.test(text)) return true
+    if (/^\d+(\.\d+)?[KMB万万亿]?$/.test(text)) return true
+    if (/^(Repost|Quote|Reply|Like|Views?|分享|转发|回复|喜欢|查看)$/i.test(text)) {
+      return true
+    }
+    return false
+  }
+
+  function isTitleCandidate(node, article) {
+    if (isInsideNestedArticle(node, article)) return false
+    if (node.closest(TITLE_SKIP_CLOSEST)) return false
+    if (node.closest('a[href*="/status/"]') && node.closest('time')) return false
+    return true
+  }
+
   function getTweetTitle(article, key) {
     const selectors = [
       '[data-testid="tweetText"]',
@@ -163,24 +188,108 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
       'div[lang].whitespace-pre-wrap',
       'div.whitespace-pre-wrap.letterforms-chirp',
       'div[dir="auto"][lang]',
+      'div[dir="auto"]',
+      'span[dir="auto"]',
     ]
     let best = ''
     for (const selector of selectors) {
       for (const node of article.querySelectorAll(selector)) {
-        if (isInsideNestedArticle(node, article)) continue
-        // Skip header/name chips mistaken for body text.
-        if (node.closest('[data-post-avatar], .x-middot-group')) continue
+        if (!isTitleCandidate(node, article)) continue
         const title = normalizeTitle(node.textContent || '')
-        if (title && title.length > best.length) best = title
+        if (!title || looksLikeHandleOrMeta(title)) continue
+        if (title.length > best.length) best = title
       }
-      if (best) return best
+      if (best && best.length >= 12) return best
     }
+    if (best) return best
 
     const fromPage = titleFromStatusPage(key)
     if (fromPage) return fromPage
 
     const match = key.match(/\/status\/(\d+)/)
     return match ? 'Tweet ' + match[1] : 'Tweet'
+  }
+
+  async function gmGet(key) {
+    if (typeof GM !== 'undefined' && typeof GM.getValue === 'function') {
+      return GM.getValue(key)
+    }
+    if (typeof GM_getValue === 'function') return GM_getValue(key)
+    return undefined
+  }
+
+  async function gmSet(key, value) {
+    if (typeof GM !== 'undefined' && typeof GM.setValue === 'function') {
+      return GM.setValue(key, value)
+    }
+    if (typeof GM_setValue === 'function') return GM_setValue(key, value)
+  }
+
+  function parseStore(value) {
+    let current = value
+    for (let i = 0; i < 2 && typeof current === 'string'; i++) {
+      try {
+        current = JSON.parse(current)
+      } catch {
+        return null
+      }
+    }
+    if (!current || typeof current !== 'object' || !current.data) return null
+    return current
+  }
+
+  const titleUpgradeInFlight = new Set()
+  // Upgrade bookmark title only when still on Tweet {id} fallback.
+  // Re-read before write so we do not clobber concurrent tag saves.
+  async function upgradeStoredTitle(key, title) {
+    if (!key || isFallbackTitle(title) || titleUpgradeInFlight.has(key)) return
+    titleUpgradeInFlight.add(key)
+    try {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const raw = await gmGet(STORE_KEY)
+        const store = parseStore(raw)
+        if (!store || !store.data) return
+        const entry = store.data[key]
+        if (!entry || typeof entry !== 'object') return
+        if (!entry.meta || typeof entry.meta !== 'object') entry.meta = {}
+        if (!store.meta || typeof store.meta !== 'object') store.meta = {}
+
+        const currentTitle = String(entry.meta.title || '')
+        if (!isFallbackTitle(currentTitle)) return
+        if (currentTitle === title) return
+
+        const baseUpdated = Number(store.meta.updated) || 0
+        const tagsSnapshot = JSON.stringify(entry.tags || [])
+
+        const rawLatest = await gmGet(STORE_KEY)
+        const latest = parseStore(rawLatest)
+        if (!latest || !latest.data) return
+        if ((Number(latest.meta && latest.meta.updated) || 0) !== baseUpdated) {
+          continue
+        }
+
+        const latestEntry = latest.data[key]
+        if (!latestEntry || typeof latestEntry !== 'object') return
+        if (!latestEntry.meta || typeof latestEntry.meta !== 'object') {
+          latestEntry.meta = {}
+        }
+        if (!latest.meta || typeof latest.meta !== 'object') latest.meta = {}
+        if (JSON.stringify(latestEntry.tags || []) !== tagsSnapshot) continue
+
+        const latestTitle = String(latestEntry.meta.title || '')
+        if (!isFallbackTitle(latestTitle)) return
+
+        latestEntry.meta.title = title
+        latestEntry.meta.updated2 = Date.now()
+        latest.meta.updated = Date.now()
+        await gmSet(STORE_KEY, JSON.stringify(latest))
+        return
+      }
+    } catch (error) {
+      console.warn('[utags-ext-x-tweet] upgradeStoredTitle failed', error)
+    } finally {
+      titleUpgradeInFlight.delete(key)
+    }
   }
 
   function clearDataset(el) {
@@ -209,6 +318,7 @@ ${PRE}[data-utags_type="post"][data-utags_link]:hover+.utags_ul .utags_captain_t
 
     if (shouldRematch) {
       clearDataset(button)
+      void upgradeStoredTitle(key, title)
     }
 
     if (button.dataset.utags_link !== key) button.dataset.utags_link = key

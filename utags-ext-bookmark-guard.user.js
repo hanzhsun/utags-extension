@@ -4,7 +4,7 @@
 // @namespace            https://github.com/hanzhsun/utags-extension
 // @homepageURL          https://github.com/hanzhsun/utags-extension#readme
 // @supportURL           https://github.com/hanzhsun/utags-extension/issues
-// @version              0.1
+// @version              0.1.1
 // @description          Keep tagged post bookmarks from being hard-wiped by sync. Restores GM + utags.link UI (updateBookmarksStore). Does not modify the UTags main script.
 // @description:zh-CN    防止帖文书签被同步硬删；写回 GM，并派发 updateBookmarksStore 刷新 utags.link 界面（不改主脚本）。
 // @author               hanzhsun
@@ -18,6 +18,11 @@
 // @match                https://tumblr.com/*
 // @match                https://www.tumblr.com/*
 // @match                https://*.tumblr.com/*
+// @match                https://weibo.com/*
+// @match                https://www.weibo.com/*
+// @match                https://s.weibo.com/*
+// @match                https://m.weibo.cn/*
+// @match                https://weibo.cn/*
 // @match                http://127.0.0.1:*/*
 // @match                http://localhost:*/*
 // @match                https://utags.link/*
@@ -32,12 +37,13 @@
 // @run-at               document-start
 // ==/UserScript==
 //
-// Symptom: Threads page still shows tags (tab memory/GM), but utags.link
-// appears then vanishes after a while. Sync merge HARD-deletes local-only
-// keys (`localDeletions` → delete, nothing in `._DELETED_`). Writing
-// localStorage alone is not enough — webapp UI listens for
-// `updateBookmarksStore` and reloads from localStorage. Also hook
-// localStorage.setItem so later sync persists cannot drop guarded posts.
+// Symptom: site page still shows tags (tab memory/GM), but utags.link
+// appears then vanishes after a while (Threads / Weibo). Sync merge
+// HARD-deletes local-only keys (`localDeletions` → delete, nothing in
+// `._DELETED_`). Writing localStorage alone is not enough — webapp UI
+// listens for `updateBookmarksStore` and reloads from localStorage.
+// Also hook localStorage.setItem so later sync persists cannot drop
+// guarded posts.
 //
 ;(() => {
   'use strict'
@@ -49,6 +55,55 @@
   const GUARD_MS = 30 * 24 * 60 * 1000
   const TOUCH_PAD_MS = 2000
   const SCAN_MS = 1000
+
+  // Align with utags-ext-weibo-post getCanonicalPostUrl reserved segments.
+  const WEIBO_RESERVED_FIRST = new Set([
+    'u',
+    'n',
+    'p',
+    'tv',
+    'login',
+    'signup',
+    'signin',
+    'ajax',
+    'home',
+    'explore',
+    'news',
+    'hot',
+    'search',
+    'detail',
+    'status',
+    'profile',
+    'settings',
+    'messages',
+    'favicon',
+    'about',
+    'help',
+    'newlogin',
+    'passport',
+    'logout',
+    'register',
+  ])
+  const WEIBO_RESERVED_SECOND = new Set([
+    'follow',
+    'fans',
+    'photos',
+    'photo',
+    'video',
+    'weibo',
+    'manage',
+    'like',
+    'info',
+    'home',
+    'profile',
+    'search',
+    'tag',
+    'tags',
+    'album',
+    'videos',
+    'article',
+    'articles',
+  ])
 
   const guarded = new Map()
   let restoreInFlight = false
@@ -64,12 +119,43 @@
     return window
   }
 
+  function isWeiboPostUrl(key) {
+    try {
+      const url = new URL(key)
+      const host = url.hostname.replace(/^www\./, '').toLowerCase()
+      if (
+        host !== 'weibo.com' &&
+        host !== 's.weibo.com' &&
+        host !== 'm.weibo.cn' &&
+        host !== 'weibo.cn'
+      ) {
+        return false
+      }
+      const path = url.pathname.replace(/\/+$/, '')
+      if (/^\/detail\/\d+$/.test(path)) return true
+      if (/^\/status\/[A-Za-z0-9]+$/.test(path)) return true
+      const match = path.match(/^\/([^/]+)\/([A-Za-z0-9]+)$/)
+      if (
+        match &&
+        !WEIBO_RESERVED_FIRST.has(match[1].toLowerCase()) &&
+        !WEIBO_RESERVED_SECOND.has(match[2].toLowerCase()) &&
+        match[2].length >= 6
+      ) {
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  }
+
   function isGuardedUrl(key) {
     if (!key || typeof key !== 'string') return false
     if (!/^https?:\/\//i.test(key)) return false
     if (/\/@[^/]+\/post\/[^/]+/i.test(key)) return true
     if (/\/(?:status|statuses)\/\d+/i.test(key)) return true
     if (/tumblr\.com/i.test(key) && /\/post\/\d+/i.test(key)) return true
+    if (isWeiboPostUrl(key)) return true
     return false
   }
 
@@ -565,7 +651,7 @@
     await loadGuardSide()
     hookWebappLocalStorage()
     console.info(
-      '[utags-ext-bookmark-guard] 0.1 active, snapshots=',
+      '[utags-ext-bookmark-guard] 0.1.1 active, snapshots=',
       guarded.size
     )
     await scanGm()

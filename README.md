@@ -6,12 +6,12 @@
 | 文件                                                   | 当前版本       | 说明                         |
 | ---------------------------------------------------- | ---------- | -------------------------- |
 | `🏷️ UTags - Add usertags to links-0.34.2.1.user.js` | `0.34.2.1` | 主脚本，相对上游 `0.34.2` 的放行      |
-| `utags-ext-x-tweet.user.js`                          | `0.1.4`    | X 推文扩展                     |
+| `utags-ext-x-tweet.user.js`                          | `0.1.5`    | X 推文扩展                     |
 | `utags-ext-threads-post.user.js`                     | `0.1.4`    | Threads 帖文                 |
 | `utags-ext-tumblr-post.user.js`                      | `0.1`      | Tumblr 帖文                  |
-| `utags-ext-weibo-post.user.js`                       | `0.1.4`    | 微博帖文（仅打标）                  |
+| `utags-ext-weibo-post.user.js`                       | `0.1.5`    | 微博帖文（仅打标）                  |
 | `utags-ext-post-cover.user.js`                       | `0.3.2`    | 帖文封面（X / Threads / Tumblr） |
-| `utags-ext-bookmark-guard.user.js`                   | `0.1`      | 书签防抹（同步硬删 / 过期覆盖）          |
+| `utags-ext-bookmark-guard.user.js`                   | `0.1.1`    | 书签防抹（同步硬删 / 过期覆盖）          |
 | `utags-ext-purge-cover.user.js`                      | `0.1.0`    | 一次性清理微博封面                  |
 | `utags-ext-custom-rule-template.user.js`             | `0.1.0`    | 自定义规则模板（参考）                |
 
@@ -28,16 +28,16 @@
 1. 安装本仓库的 UTags 主脚本 `0.34.2.1`
 2. 安装对应站点的扩展
 3. 若需要书签封面，再安装 `utags-ext-post-cover.user.js`（**不含微博**）
-4. Threads / 书签「先出现再消失」且 **已删除里也没有**：再装 `utags-ext-bookmark-guard.user.js`
+4. Threads / 微博 / 书签「先出现再消失」且 **已删除里也没有**：再装 `utags-ext-bookmark-guard.user.js`（站点页 + utags.link）
 5. 刷新目标网站与 utags.link
 
 官方原版无上述放行，单独装扩展无效。
 
-### Threads 书签消失（已删除里也没有）
+### Threads / 微博书签消失（已删除里也没有）
 
 这不是 `._DELETED_` 软删，而是同步合并里的 **硬删**（`localDeletions` 直接 `delete` 掉 URL）：刚打的帖只在本地、时间戳又不被当成「上次同步之后的新改动」时，会被当成远端已删而抹掉。Merge Strategy 设置管不了这条路径；**不改主脚本**。
 
-处理：安装 `utags-ext-bookmark-guard.user.js`（站点 + utags.link 都要生效）。它会快照刚打的帖文书签，一旦被硬抹就写回并刷新 `updated`，让后续同步当成有效新改动。
+处理：安装 `utags-ext-bookmark-guard.user.js`（**微博 / Threads / X / Tumblr 站点 + utags.link** 都要生效）。它会快照刚打的帖文书签，一旦被硬抹就写回并刷新 `updated`，让后续同步当成有效新改动。
 
 ---
 
@@ -62,6 +62,11 @@
 ## X 扩展（`utags-ext-x-tweet.user.js`）
 
 须与本仓库主脚本 `0.34.2.1` 同用。原版无上述放行，单独装扩展无效。
+
+### 0.1.5
+
+- 正文候选再加强（`div/span[dir=auto]` 等），排除用户名 / 操作栏 / 嵌套引用，减少过早落到 `Tweet {id}`
+- 从 fallback 升到真标题时，除 rematch DOM 外，写回 GM 书签 `meta.title`（不改 tags），utags.link 列表标题跟着更新
 
 ### 0.1.4
 
@@ -163,9 +168,16 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 
 
+### 0.1.5
+
+- **回滚** 0.1.4 对 GM `urlmap` 的全页轻推（会干扰同步，导致 utags.link 无新书签）
+- 改为：打标框 `.utags_prompt` 关闭后，只按刚打标的 key 轻推单帖 `data-utags_link`，缓解偶发原帖不即时显示；不读不写 GM
+
+
+
 ### 0.1.4
 
-- 监听 GM `extension.utags.urlmap`：存储变化后短延迟轻推已标记帖的 `data-utags_link`（删掉再写回），逼主脚本重匹配，缓解加标后偶发当下不显示、刷新才出现（不改挂点 / 主脚本）
+- （已回滚）曾监听 GM `urlmap` 全页轻推重匹配
 
 
 
@@ -269,7 +281,12 @@ utags.link 书签「出现又消失」靠 `bookmark-guard`，与挂点无关。
 
 ## 书签防抹（`utags-ext-bookmark-guard.user.js`）
 
-**不改主脚本。** 针对「Threads 页标签还在，utags.link 先出现再消失、已删除也没有」。
+**不改主脚本。** 针对「站点页标签还在，utags.link 先出现再消失、已删除也没有」（Threads / 微博等）。
+
+### 0.1.1
+
+- 支持微博帖 URL（`weibo.com/{uid}/{bid}`、`/detail/{mid}`、`/status/...`）及微博 `@match`
+- 症状说明覆盖 Threads / 微博
 
 ### 0.1
 
